@@ -8,7 +8,7 @@ import { customerGroupsText, type CustomerRow } from './customer-list';
 import { customerAccountText, useCustomerAccount } from './customer-account';
 import { useCustomerFields } from './customer-fields';
 import { addressEditorChange, removableAddresses, removeConfirmText, removeCustomerAddress, savedAddressName, savedAddressRole, useSavedAddresses } from './customer-address-remove';
-import { addCustomerNote, customerNoteErrorText, customerNotesReadText, useCustomerNotes } from './customer-notes';
+import { customerNoteErrorText, customerNotesReadText, noteMayBeSaved, sendCustomerNote, useCustomerNotes } from './customer-notes';
 import { useCustomerOrders } from './customer-orders';
 import { useDateLocale } from './language-setting';
 import { noteLabel } from './order-notes';
@@ -27,7 +27,7 @@ function useOnline(): boolean {
   return online;
 }
 export function CustomerSheet({ session, row, open, onClose, onSaved, onOpenOrder, canRemoveAddress = false, onAddressRemoved }: {
-  session: Session; row: CustomerRow | null; open: boolean; onClose(): void; onSaved(customer: Customer): void;
+  session: Session; row: CustomerRow | null; open: boolean; onClose(unclear: boolean): void; onSaved(customer: Customer): void;
   onOpenOrder?: (row: OrderHistoryRow) => void; canRemoveAddress?: boolean; onAddressRemoved?: () => void;
 }): JSX.Element {
   const t = useAppT();
@@ -36,8 +36,8 @@ export function CustomerSheet({ session, row, open, onClose, onSaved, onOpenOrde
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const counter = useRef(0);
+  const unclear = useRef(false);
   const noteCounter = useRef(0); // Bumped when the sheet closes or reopens, so a late add answer lands nowhere.
-  const unclearNotes = useRef(new Set<string>()); // Notes sent from this open sheet without a clear answer: each may be saved, so a refused second try can't say it isn't (#1508).
   const online = useOnline();
   const groupsText = customerGroupsText(row);
   const { notes, read, reload } = useCustomerNotes(session, open && row ? row.id : null);
@@ -68,8 +68,10 @@ export function CustomerSheet({ session, row, open, onClose, onSaved, onOpenOrde
   const [note, setNote] = useState('');
   const [noteError, setNoteError] = useState<string | null>(null);
   const [adding, setAdding] = useState(false);
+  const noteMessage = adding ? null : row && noteMayBeSaved(session, row.id, note) ? customerNoteErrorText('unknown', t) : noteError;
   useEffect(() => {
-    if (open) { setValues(customerFormValues(row)); setError(null); setSaving(false); setNote(''); setNoteError(null); setAdding(false); unclearNotes.current.clear();
+    if (open) unclear.current = false;
+    if (open) { setValues(customerFormValues(row)); setError(null); setSaving(false); setNote(''); setNoteError(null); setAdding(false);
       setConfirming(null); setRemoving(false); setRemoveError(null); }
     return () => { counter.current += 1; noteCounter.current += 1; removeCounter.current += 1; };
   }, [open, row]);
@@ -78,11 +80,11 @@ export function CustomerSheet({ session, row, open, onClose, onSaved, onOpenOrde
     const request = ++noteCounter.current;
     setAdding(true); setNoteError(null);
     try {
-      const result = await addCustomerNote(sessionContext(session), row.id, note);
-      if (request !== noteCounter.current) return;
-      if ('ok' in result) { unclearNotes.current.delete(note.trim()); setNote(''); reload(); return; }
-      if (result.error === 'unknown') unclearNotes.current.add(note.trim());
-      setNoteError(customerNoteErrorText(unclearNotes.current.has(note.trim()) ? 'unknown' : result.error, t));
+      const result = await sendCustomerNote(session, row.id, note);
+      // A late answer can change both the list and the warning.
+      if (request !== noteCounter.current) { reload(); return; }
+      if ('ok' in result) { setNote(''); reload(); return; }
+      if (result.error !== 'unknown') setNoteError(customerNoteErrorText(result.error, t));
     } finally { if (request === noteCounter.current) setAdding(false); }
   };
   const remove = async () => {
@@ -93,10 +95,11 @@ export function CustomerSheet({ session, row, open, onClose, onSaved, onOpenOrde
       const result = await removeCustomerAddress(sessionContext(session), confirming, t);
       if (request !== removeCounter.current) return;
       setConfirming(null);
+      if ('unclear' in result && result.unclear) unclear.current = true;
       if ('ok' in result) { setAddressVersion(version => version + 1); onAddressRemoved?.(); } else setRemoveError(result.error);
     } finally { if (request === removeCounter.current) setRemoving(false); }
   };
-  const close = () => { if (saving || removing) return; counter.current += 1; onClose(); };
+  const close = () => { if (saving || removing) return; counter.current += 1; onClose(unclear.current); };
   const name = row ? `${row.firstName} ${row.lastName}`.trim() || row.email : '';
   const addressUnsaved = Object.keys(addressChange).length > 0;
   const save = async () => {
@@ -105,6 +108,7 @@ export function CustomerSheet({ session, row, open, onClose, onSaved, onOpenOrde
     try {
       const result = await saveCustomer(sessionContext(session), row, values, t, source.stored ? { stored: source.stored, edited: addressValue } : undefined);
       if (request !== counter.current) return;
+      if ('unclear' in result && result.unclear) unclear.current = true;
       if ('customer' in result) onSaved(result.customer);
       else setError(result.error);
     } finally { if (request === counter.current) setSaving(false); }
@@ -164,13 +168,13 @@ export function CustomerSheet({ session, row, open, onClose, onSaved, onOpenOrde
         {read === 'reading' && <Text testID="customer-sheet-notes-reading" className="text-sm text-muted-foreground">{customerNotesReadText(read, t)}</Text>}
         {read === 'failed' && <Text testID="customer-sheet-notes-unread" accessibilityRole="alert" className="text-sm text-destructive">{customerNotesReadText(read, t)}</Text>}
         <HStack space="sm" className="items-center">
-          <TextInput testID="customer-sheet-note-input" accessibilityLabel={t('vendurepos.customer_sheet.note_label')} placeholder={t('vendurepos.customer_sheet.note_placeholder')} value={note}
+          <TextInput testID="customer-sheet-note-input" editable={!adding} accessibilityLabel={t('vendurepos.customer_sheet.note_label')} placeholder={t('vendurepos.customer_sheet.note_placeholder')} value={note}
             onChangeText={text => { setNote(text); setNoteError(null); }} className="flex-1 rounded-md border border-input px-3 py-2 text-sm" />
           <Button testID="customer-sheet-note-add" variant="secondary" size="sm" disabled={adding || !online || !note.trim()} onPress={addNote}>
             <Text>{t('vendurepos.customer_sheet.add_note')}</Text>
           </Button>
         </HStack>
-        {noteError && <Text testID="customer-sheet-note-error" accessibilityRole="alert" className="text-sm text-destructive">{noteError}</Text>}
+        {noteMessage && <Text testID="customer-sheet-note-error" accessibilityRole="alert" className="text-sm text-destructive">{noteMessage}</Text>}
       </VStack>}
       {row !== null && <CustomerOrderHistory testID="customer-sheet-orders" className="flex-none" orders={orders.orders ?? []}
         emptyState={orders.notice ? <Text testID="customer-sheet-orders-notice" className="px-3 text-sm text-muted-foreground">{orders.notice.text}</Text>

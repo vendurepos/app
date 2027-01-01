@@ -2293,10 +2293,16 @@ async function expectNothingWaiting(page: Page) {
   await expect(page.getByTestId('store-health-panel')).toHaveCount(0);
 }
 
-/** #699: a press that lands while `sign-out` is briefly disabled (the till's lock flips as the Sale mounts) is most likely dropped by RN-web; press again only until the till shows it is signing out. */
+/**
+ * Just after a reload the sale can appear between press down and press up, and the press is lost (#1521).
+ * #699: a press that lands while `sign-out` is briefly disabled (the till's lock flips as the Sale mounts) is most likely dropped by RN-web; press again only until the till shows it is signing out.
+ */
 async function signOutOfTill(page: Page) {
-  await page.getByTestId('register-bar-cashier').click();
   const signOut = page.getByTestId('sign-out');
+  await expect(async () => {
+    if (!(await signOut.isVisible())) await page.getByTestId('register-bar-cashier').click({ timeout: 2_000 });
+    await expect(signOut).toBeVisible({ timeout: 2_000 });
+  }).toPass({ timeout: 15_000 });
   await expect(signOut).toBeEnabled();
   await expect(async () => {
     if (await signOut.isVisible()) await signOut.click({ timeout: 2_000 });

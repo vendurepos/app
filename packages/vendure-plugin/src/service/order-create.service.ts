@@ -51,6 +51,7 @@ import { resolveTaxCategory } from './tax-class';
 import { taxExemptPayloadErrors, taxExemptReasonErrors } from './tax-exempt';
 import { type CashierCheckRefused, cashierCheckRefusedNote, verifyCashierCheck } from './cashier-attribution';
 import { taxRoundingFor, type TaxRounding } from './tax-rounding';
+import { tillClockAtSale, withoutTillClock } from './till-clock';
 import { MAX_INT4, MAX_STRING, maxMoneyMinor, valueRangeErrors } from './value-ranges';
 
 /**
@@ -1314,6 +1315,12 @@ export class OrderCreateService {
     // reaches the recipe (the replay read answers it), and a rerun rolls this back with the rest, so it is written once.
     const note = (payload as OrderCreatePayload & { note?: string }).note;
     if (command.version >= 7 && note !== undefined) await this.orders.addNoteToOrder(ctx, { id: order.id, note, isPublic: true });
+    const clock = tillClockAtSale(command);
+    if (clock !== undefined) {
+      const time = new Date(clock).toISOString().slice(0, 16).replace('T', ' ');
+      await this.orders.addNoteToOrder(ctx, { id: order.id, isPublic: false,
+        note: `Till clock at sale: ${time} UTC. The store did not accept this time, so the order has the time when the sale was sent again. The till's clock may have been wrong.` });
+    }
     // TallyUI ADR-094: one private note for the admin, in the same transaction, so it too is written once.
     if (unexplained.length) await this.orders.addNoteToOrder(ctx, { id: order.id, isPublic: false, note: 'Cash rounding out of range: the roundings on this sale add up to '
       + unexplained.map(({ sumMinor, paymentId, lowMinor, highMinor }) => `${sumMinor} at payment ${paymentId}, outside the allowed ${lowMinor} to ${highMinor}`).join('; ')
@@ -1383,7 +1390,7 @@ export class OrderCreateService {
       ...(totalWarnings.length ? { totalWarnings } : {}),
     };
     await this.connection.getRepository(ctx, TallyCommand).save({
-      id: command.id, channelId: String(ctx.channelId), clientOrderId: payload.clientOrderId, fingerprint: commandFingerprint(command),
+      id: command.id, channelId: String(ctx.channelId), clientOrderId: payload.clientOrderId, fingerprint: commandFingerprint(withoutTillClock(command)),
       status: compensation ? 'needs_admin' : 'applied', result: { ...result }, topUps: progress.topUps.length ? progress.topUps : null,
     });
     if (compensation) {

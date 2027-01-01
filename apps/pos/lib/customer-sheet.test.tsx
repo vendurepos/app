@@ -5,7 +5,7 @@ import { act, createElement, type ReactNode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { englishT } from './__fixtures__/app-t-en';
-import { useSavedAddresses, type SavedAddress } from './customer-address-remove';
+import { removeCustomerAddress, useSavedAddresses, type SavedAddress } from './customer-address-remove';
 import { saveCustomer, useCustomerAddresses } from './customer-edit';
 import type { CustomerRow } from './customer-list';
 import { CustomerSheet } from './customer-sheet';
@@ -40,7 +40,7 @@ vi.mock('./customer-edit', async (importOriginal) => ({
   useCustomerAddresses: vi.fn(), saveCustomer: vi.fn(),
 }));
 vi.mock('./customer-address-remove', async (importOriginal) => ({
-  ...await importOriginal<typeof import('./customer-address-remove')>(), useSavedAddresses: vi.fn(),
+  ...await importOriginal<typeof import('./customer-address-remove')>(), useSavedAddresses: vi.fn(), removeCustomerAddress: vi.fn(),
 }));
 vi.mock('./customer-notes', async (importOriginal) => ({
   ...await importOriginal<typeof import('./customer-notes')>(), useCustomerNotes: () => ({ notes: [], read: 'done', reload: () => {} }),
@@ -69,8 +69,8 @@ const onSaved = vi.fn();
 let savedNow: SavedAddress[] | null;
 let container: HTMLDivElement;
 let root: ReturnType<typeof createRoot>;
-function render() {
-  root.render(createElement(CustomerSheet, { session, row, open: true, onClose, onSaved, canRemoveAddress: true }));
+function render(open = true) {
+  root.render(createElement(CustomerSheet, { session, row, open, onClose, onSaved, canRemoveAddress: true }));
 }
 beforeEach(() => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
@@ -110,6 +110,31 @@ it('keeps a save error when saved addresses arrive: only the unread text is clea
   savedNow = saved;
   act(() => render());
   expect(element('customer-sheet-error')?.textContent).toBe(error);
+  act(() => element('customer-sheet-close')!.click());
+  expect(onClose).toHaveBeenCalledWith(false);
+});
+
+it('reports an unclear save when the sheet closes', async () => {
+  act(() => render());
+  act(() => form.onChangeField('firstName', 'Anne'));
+  vi.mocked(saveCustomer).mockResolvedValueOnce({ error: englishT('vendurepos.customer_edit.save_unknown'), unclear: true });
+  await act(async () => { element('customer-sheet-save')!.click(); });
+  act(() => element('customer-sheet-close')!.click());
+  expect(onClose).toHaveBeenCalledWith(true);
+});
+
+it('reports an unclear removal only for this opening of the sheet', async () => {
+  savedNow = saved;
+  act(() => render());
+  removeBilling();
+  vi.mocked(removeCustomerAddress).mockResolvedValueOnce({ error: englishT('vendurepos.customer_address_remove.unreached'), unclear: true });
+  await act(async () => { element('customer-sheet-address-confirm-remove')!.click(); });
+  act(() => element('customer-sheet-close')!.click());
+  expect(onClose).toHaveBeenNthCalledWith(1, true);
+  act(() => render(false));
+  act(() => render());
+  act(() => element('customer-sheet-close')!.click());
+  expect(onClose).toHaveBeenNthCalledWith(2, false);
 });
 
 it('opens confirmation without an error when billing is removed after saved addresses arrive', () => {

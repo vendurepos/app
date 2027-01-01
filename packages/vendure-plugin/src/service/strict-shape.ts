@@ -5,6 +5,7 @@
 // declares no free-form map inside order.create.
 import { COUNT_NOTE_MAX_CODE_POINTS } from '../vendored/count-note';
 import { MAX_SHIPPING_LINES, type TaxExemptSupport } from './constants';
+import { tillClockAtSale } from './till-clock';
 
 type Fields = Record<string, number>;
 // Each field with the version that introduced it, from src/vendored/commands.ts (`locationId`, declared unversioned, is refused below).
@@ -89,7 +90,7 @@ export function strictShapeErrors(command: Record<string, unknown>, version: num
   // 3.2a-1: v8's tax address is refused until this server honours it; the customer addresses are refused before 11 and
   // honoured from 11 (5.2a), each checked field by field.
   if (Object.hasOwn(payload, 'taxAddress')) unsupported('taxAddress');
-  if (Object.hasOwn(payload, 'meta')) unsupported('meta');
+  if (Object.hasOwn(payload, 'meta') && !tillClockAtSale({ type: command.type as string, version, payload })) unsupported('meta');
   if (isObject(payload.customer) && Object.hasOwn(payload.customer, 'taxIds')) unsupported('customer.taxIds');
   check(payload.taxExemptReason, TAX_EXEMPT_REASON, 'taxExemptReason');
   for (const field of ['billing', 'shipping']) {

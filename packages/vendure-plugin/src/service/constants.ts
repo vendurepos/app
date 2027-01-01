@@ -30,7 +30,8 @@ export const TAX_EXEMPT_SUPPORT: TaxExemptSupport = { taxExempt: true, taxExempt
 // the sale note, kept as a public Vendure order note (P2.11a). 8's taxAddress and customer addresses are refused
 // at that version. 9 adds coupon lines and 10 adds payments[].methodId. 11 (ADR-086 d2 amended)
 // adds the customer's addresses as informational fields, stored on the order and refused when they would change its tax zone.
-// 12 is shape-only: customer.taxIds, lines[].sku and meta are refused as not supported. 13 adds the staff-only
+// 12 refuses customer.taxIds, lines[].sku and all meta except the one entry "Till clock at sale",
+// which is kept as a private order note. 13 adds the staff-only
 // taxExemptReason (vendurepos/app#542); under 'required', an exempt sale without one is refused at every version.
 // 14 (TallyUI ADR-099) adds a custom line's informational virtual and downloadable flags: each must be true, and they are accepted and ignored (custom lines take no stock and are taxed by taxStatus/taxClass).
 // 15 adds the optional cashierCheckId (ADR 0014 Amendment 1); a refused id is a warning, never a refusal.

@@ -18,8 +18,9 @@ import { beginRefundSend, SEND_END_AFTER_CLOSE_MS, useRefundSends } from './refu
 import { RefundSheet, useOpenSessionId } from './refund-sheet';
 import type { FoundRefundsPayload } from './refund-versions';
 import type { Session } from './session';
-import { REFUND_WRITE_TIMEOUT_MS } from './till-refund';
+import * as tillRefund from './till-refund';
 import { READ_TIMEOUT_MS } from './use-sale-settings';
+const { REFUND_WRITE_TIMEOUT_MS } = tillRefund;
 // app#1471: an order closed and opened again while its refund is on the way. Only the UI components and fetch are fake.
 const fields: Record<string, (text: string) => void> = {};
 /** h2b: the props of the last needs_admin notice. */
@@ -158,12 +159,12 @@ async function openDatabase() {
   refunds = await addPosRefundCollection(database);
 }
 /** Signs out and in again: the order and the database close, then the order is opened with a new, empty database. */
-async function signOutAndIn() {
+async function signOutAndIn(sheets = SHEETS) {
   await show(false);
   await database.close();
   await openDatabase();
   expect(await records()).toEqual([]);
-  await show(true);
+  await show(true, { sheets });
 }
 async function start(currency: 'EUR' | 'JPY', savesLater = false) {
   store = openStore(currency, savesLater);
@@ -547,7 +548,7 @@ async function offUntilTheLimit(held: Map<unknown, () => void>, answer: (refund:
   await act(async () => answer(refund));
   await until(() => expect(held.has(before)).toBe(false));
   await settle(refund);
-  expect([startButton()?.disabled, held.size, entryNames()]).toEqual([true, 1, [entryName(session.url, 'order-1')]]);
+  expect([startButton()?.disabled, held.size, entryNames()]).toEqual([true, 1, [entryName(session.url, 'order-1', store.commands[0].clientRefundId)]]);
   expect(store.kinds()).toEqual(['order', 'refund', 'order']);
   await runTimers(held);
   await asked('order', 'refund', 'order', 'order');
@@ -565,7 +566,7 @@ it('k2: signed out and in while the refund is sent, which the store then applies
 });
 
 const heldAtStripe = (id: string): object => ({ code: 'needs_admin', id, reason: 'held_at_stripe', message: 'Check the payment' });
-const tooMuch = (id: string): object => ({ results: [{ id, status: 'rejected', error: { code: 'quantity_exceeds', message: 'Too much' } }] });
+const tooMuch = (id: string) => ({ results: [{ id, status: 'rejected', error: { code: 'quantity_exceeds', message: 'Too much' } }] });
 const empty = () => undefined;
 it.each([['holds for a manager', 409, heldAtStripe], ['refuses', 200, tooMuch], ['does not take (401)', 401, empty], ['does not take (403)', 403, empty]])('k6: signed out and in while the refund is sent, which the store then %s: Refund is off until the limit has run out and the order is read once more', async (_, status, body) => {
   const held = await signOutAndInBeforeTheAnswer(), refund = store.asks[1];
@@ -578,7 +579,7 @@ it.each([['holds for a manager', 409, heldAtStripe], ['refuses', 200, tooMuch], 
 
 it('k7: signed out and in while the refund is sent, which the store then holds for a manager, and the page is loaded again: the limit counts from the answer', async () => {
   const signedOut = await signOutAndInBeforeTheAnswer(), [before] = signedOut.keys();
-  const name = entryName(session.url, 'order-1'), answeredAt = Number(localStorage.getItem(name)) + 60_000;
+  const name = entryName(session.url, 'order-1', store.commands[0].clientRefundId), answeredAt = Number(localStorage.getItem(name)) + 60_000;
   const clock = vi.spyOn(Date, 'now').mockReturnValue(answeredAt);
   const refund = store.asks[1];
   await act(async () => refund.lose(409, heldAtStripe(store.commands[0].id)));
@@ -722,7 +723,8 @@ const sheet = () => [find('refund-sheet')?.textContent, ...['refund-start', 'ref
 async function onlyTheMessageFromNowOn({ refund, limit, held }: Awaited<ReturnType<typeof sendTheFirst>>, left: number, kinds: Ask['kind'][] = ['order', 'refund']) {
   const state = () => [sheet(), limit.size, held.size, entryNames(), { ...page }], sends = store.commands.length;
   await settle(refund);
-  expect([state(), store.kinds()]).toEqual([[[NOT_SAVED], 0, 1, [entryName(session.url, 'order-1')], { left: 2, stale: true }], kinds]);
+  const name = entryName(session.url, 'order-1', store.commands[sends - 1].clientRefundId);
+  expect([state(), store.kinds()]).toEqual([[[NOT_SAVED], 0, 1, [name], { left: 2, stale: true }], kinds]);
   await runTimers(held);
   await asked(...kinds, 'order');
   expect(state()).toEqual([[NOT_SAVED], 0, 0, [], { left: 2, stale: true }]);
@@ -887,7 +889,7 @@ it('s8: Send again is answered and the till cannot store it: only the message is
   await reopenedStillPending(refund, 1);
 });
 
-it('s11: after s1 the page is loaded again: Send again is there, sends the same refund and shows it, and Refund is off until what is left of the limit has run out', async () => {
+it('s11: after s1 the page is loaded again: Send again shows the same refund applied, the order is read once more and Refund is on', async () => {
   const { refund, write } = await refuseTheFirst();
   write.restore();
   const held = await loadThePageAgain();
@@ -899,13 +901,10 @@ it('s11: after s1 the page is loaded again: Send again is there, sends the same 
   await deliver(store.asks[3]);
   await asked('order', 'refund', 'order', 'refund', 'order');
   await settle(refund);
-  expect([shown(), startButton()?.disabled, waiting()]).toEqual([[REFUNDED, undefined], true, WAITING]);
+  expect([shown(), startButton()?.disabled, waiting()]).toEqual([[REFUNDED, undefined], false, null]);
   expect(store.commands).toEqual(Array(2).fill(store.commands[0]));
   expect([store.itemsRefunded(), await records()]).toEqual([1, ['applied']]);
-  await runTimers(held);
-  await asked('order', 'refund', 'order', 'refund', 'order', 'order');
-  await settle(refund);
-  expect([startButton()?.disabled, waiting(), store.commands.length, store.itemsRefunded()]).toEqual([false, null, 2, 1]);
+  expect([held.size, store.kinds().length, store.commands.length, store.itemsRefunded()]).toEqual([0, 5, 2, 1]);
 });
 
 it('s12: after s1 and its limit the order is opened again in the same database: the first refund still waits, so no second one can start', async () => {
@@ -1119,7 +1118,8 @@ it('l2: the answer is lost while the database waits to close, then the store sav
 
 // h1 to h8 (app#1482): how long a lost answer holds Refund off, and what ends that.
 const OPEN_KEY = 'vendurepos.refund_open.';
-const entryName = (url: string, orderId: string) => OPEN_KEY + JSON.stringify([url, orderId]);
+const entryName = (url: string, orderId: string, clientRefundId?: string) =>
+  OPEN_KEY + JSON.stringify(clientRefundId === undefined ? [url, orderId] : [url, orderId, clientRefundId]);
 const entryNames = () => Array.from({ length: localStorage.length }, (_, index) => localStorage.key(index)!).filter(name => name.startsWith(OPEN_KEY));
 
 /** The answer of the first refund is lost, and the store has not saved it. `held` has the one timer of the hold. */
@@ -1313,7 +1313,7 @@ it('h2f: a send the limit has ended, whose answer is then lost, starts no new ho
   let end!: ReturnType<typeof beginRefundSend>;
   await act(async () => { end = beginRefundSend(url, 'order-1', 'A', closing); });
   await act(async () => closing.onClose.forEach(listener => listener()));
-  expect(state()).toEqual([['open 1, changed 0'], 1, [entryName(url, 'order-1')]]);
+  expect(state()).toEqual([['open 1, changed 0'], 1, [entryName(url, 'order-1', 'A')]]);
   await runTimers(held);
   expect(state()).toEqual([['open 0, changed 1'], 0, []]);
   await act(async () => end('unknown'));
@@ -1357,13 +1357,15 @@ it.each([401, 403])('h4b: a first send the store does not take (%i) holds nothin
 it.each([['open', false], ['closed', true]])('h5: a refund that is not sent holds nothing (its collection is %s)', async (_, closed) => {
   await start('JPY', true);
   await deliver(store.asks[0]);
+  const wire = vi.spyOn(tillRefund, 'refundWire');
   const held = holdReadTimeouts(SEND_END_AFTER_CLOSE_MS);
   expect(await refundOne()).toEqual(first);
   await asked('order', 'order');
   await (closed ? signOutAndIn() : reopen());
   await asked('order', 'order', 'order');
   await deliver(store.asks[2]);
-  expect([startButton()?.disabled, held.size, entryNames()]).toEqual([true, closed ? 1 : 0, [entryName(session.url, 'order-1')]]);
+  const name = entryName(session.url, 'order-1', wire.mock.calls[0][1].payload.clientRefundId);
+  expect([startButton()?.disabled, held.size, entryNames()]).toEqual([true, closed ? 1 : 0, [name]]);
   next.notSent = true;
   await deliver(store.asks[1]);
   await settle();
@@ -1430,7 +1432,8 @@ it('h6: a read that fails without a refund before it, or with no order on the pa
 
 it('h7: the page is loaded again: a lost answer holds the order for what is left of the limit', async () => {
   await loseTheAnswer();
-  const lostAt = Number(localStorage.getItem(entryName(session.url, 'order-1')));
+  const name = entryName(session.url, 'order-1', store.commands[0].clientRefundId);
+  const lostAt = Number(localStorage.getItem(name));
   act(() => root.unmount());
   vi.spyOn(Date, 'now').mockReturnValue(lostAt + 60_000);
   const held = holdReadTimeouts(SEND_END_AFTER_CLOSE_MS - 60_000);
@@ -1438,14 +1441,14 @@ it('h7: the page is loaded again: a lost answer holds the order for what is left
   const fresh = await import('./refund-sends');
   expect(held.size).toBe(1);
   const sends = await showSends(fresh.useRefundSends, [session.url, 'order-1']);
-  expect([sends(), entryNames()]).toEqual([['open 1, changed 0'], [entryName(session.url, 'order-1')]]);
+  expect([sends(), entryNames()]).toEqual([['open 1, changed 0'], [name]]);
   await runTimers(held);
   expect([sends(), entryNames()]).toEqual([['open 0, changed 1'], []]);
 });
 
 /** Loads the page again a minute after the answer was lost, with the same `refunds`. Returns the one timer of what is left of the limit. */
 async function loadThePageAgain() {
-  const lostAt = Number(localStorage.getItem(entryName(session.url, 'order-1')));
+  const lostAt = Number(localStorage.getItem(entryName(session.url, 'order-1', store.commands[0].clientRefundId)));
   act(() => root.unmount());
   const clock = vi.spyOn(Date, 'now').mockReturnValue(lostAt + 60_000);
   const held = holdReadTimeouts(SEND_END_AFTER_CLOSE_MS - 60_000);
@@ -1542,7 +1545,7 @@ it('h7: signed out and in after a lost answer, then the page is loaded again: Re
   expect([startButton()?.disabled, waiting()]).toEqual([false, null]);
 });
 
-it('h7: the page is loaded again after a lost answer and Send again gets one: Refund stays off, with the text under the answer, until the limit has run out', async () => {
+it('#1514 S1: after a reload Send again is applied, ending the hold before the order is read once more', async () => {
   const { refund } = await loseTheAnswer();
   const held = await loadThePageAgain();
   await asked('order', 'refund', 'order');
@@ -1551,16 +1554,251 @@ it('h7: the page is loaded again after a lost answer and Send again gets one: Re
   await asked('order', 'refund', 'order', 'refund');
   await deliver(store.asks[3]);
   await asked('order', 'refund', 'order', 'refund', 'order');
+  expect([startButton()?.disabled, waiting(), held.size, entryNames()]).toEqual([true, null, 0, []]);
   await settle(refund);
-  expect([find('refund-message')?.textContent, startButton()?.disabled, waiting()])
-    .toEqual([englishT('vendurepos.till_refund.applied', { amount: formatMoney({ amount: 952, currency: 'EUR' })! }), true, WAITING]);
+  expect([shown(), startButton()?.disabled, waiting(), store.kinds().length]).toEqual([[REFUNDED, undefined], false, null, 5]);
   expect([store.itemsRefunded(), await records()]).toEqual([1, ['applied']]);
   expect(store.commands).toEqual(Array(2).fill(store.commands[0]));
+});
+
+it('#1514 S2: after a reload a final refusal of Send again ends the hold without refunding anything', async () => {
+  const { refund } = await loseTheAnswer();
+  const held = await loadThePageAgain();
+  await settle(refund);
+  expect(await press('refund-send-again')).toBe(true);
+  await asked('order', 'refund', 'order', 'refund');
+  const again = store.asks[3];
+  await act(async () => again.lose(200, { results: [{ ...tooMuch(store.commands[1].id).results[0], released: true }] }));
+  // The till checks whether the first send paid out before accepting the refusal.
+  await asked('order', 'refund', 'order', 'refund', 'order');
+  expect(held.size).toBe(1);
+  await deliver(store.asks[4]);
+  await asked('order', 'refund', 'order', 'refund', 'order', 'order');
+  expect([startButton()?.disabled, waiting(), held.size, entryNames()]).toEqual([true, null, 0, []]);
+  await settle(refund, again);
+  expect([startButton()?.disabled, waiting(), store.kinds().length]).toEqual([false, null, 6]);
+  expect([store.itemsRefunded(), await records()]).toEqual([0, ['rejected']]);
+});
+
+it('#1514 S3: after a reload Send again needs a manager, who ends the refund', async () => {
+  const { refund } = await loseTheAnswer();
+  const restored = await loadThePageAgain(), held = holdReadTimeouts(SEND_END_AFTER_CLOSE_MS);
+  await settle(refund);
+  expect(await press('refund-send-again')).toBe(true);
+  await asked('order', 'refund', 'order', 'refund');
+  const again = store.asks[3], name = entryName(session.url, 'order-1', store.commands[0].clientRefundId);
+  await act(async () => again.lose(409, { code: 'needs_admin', id: store.commands[1].id, reason: 'session_closed', message: 'Check the payment' }));
+  await settle(refund, again);
+  expect(find('needs-admin')).not.toBeNull();
+  expect([notice.props?.reason, startButton(), waiting()]).toEqual(['session_closed', null, null]);
+  expect([restored.size, held.size, entryNames(), store.kinds().length]).toEqual([0, 1, [name], 4]);
+  await act(async () => {
+    expect(await notice.props!.release!.onRelease({ reason: 'No payment found', approvedBy: '7', approvedByName: 'Mo' })).toMatchObject({ released: true });
+  });
+  await asked('order', 'refund', 'order', 'refund', 'order');
+  expect([startButton()?.disabled, held.size, entryNames()]).toEqual([true, 0, []]);
+  await settle(refund, again);
+  expect(shown()).toEqual([englishT('vendurepos.refund_sheet.ended'), undefined]);
+  expect([startButton()?.disabled, waiting(), store.kinds().length]).toEqual([false, null, 5]);
+});
+
+it('#1514 S4: after a reload Send again is lost too, leaving one hold from the last loss', async () => {
+  const { refund } = await loseTheAnswer();
+  const restored = await loadThePageAgain(), held = holdReadTimeouts(SEND_END_AFTER_CLOSE_MS);
+  await settle(refund);
+  expect(await press('refund-send-again')).toBe(true);
+  await asked('order', 'refund', 'order', 'refund');
+  const again = store.asks[3], name = entryName(session.url, 'order-1', store.commands[0].clientRefundId);
+  const lostAt = Number(localStorage.getItem(name)) + 90_000;
+  const clock = vi.spyOn(Date, 'now').mockReturnValue(lostAt);
+  await act(async () => again.lose(504));
+  await settle(refund, again);
+  clock.mockRestore();
+  expect([restored.size, held.size, entryNames(), localStorage.getItem(name)]).toEqual([0, 1, [name], String(lostAt)]);
+  await signOutAndIn({ ...await import('./order-sheet'), ...await import('./refund-sheet') });
+  await settle(refund, again);
+  expect([startButton()?.disabled, waiting(), held.size, store.kinds().length]).toEqual([true, WAITING, 1, 5]);
   await runTimers(held);
   await asked('order', 'refund', 'order', 'refund', 'order', 'order');
-  await deliver(store.asks[5]);
+  expect([startButton()?.disabled, waiting(), held.size, entryNames()]).toEqual([true, null, 0, []]);
+  await settle(refund, again);
+  expect(startButton()?.disabled).toBe(false);
+});
+
+it('#1514 S5: answers for another refund, order or address leave the restored send open', async () => {
+  const url = 'https://shop.example.com', name = entryName(url, 'order-1', 'A');
+  vi.spyOn(Date, 'now').mockReturnValue(Date.now());
+  localStorage.setItem(name, String(Date.now()));
+  const held = holdReadTimeouts(SEND_END_AFTER_CLOSE_MS);
+  vi.resetModules();
+  const fresh = await import('./refund-sends');
+  const sends = await showSends(fresh.useRefundSends, [url, 'order-1']);
+  const [timer] = held.keys();
+  for (const [address, order, id] of [[url, 'order-1', 'B'], [url, 'order-2', 'A'], ['https://other.example.com', 'order-1', 'A']]) {
+    await act(async () => fresh.beginRefundSend(address, order, id, { onClose: [] })('changed'));
+    expect([sends(), entryNames(), held.size, held.has(timer)]).toEqual([['open 1, changed 0'], [name], 1, true]);
+  }
+});
+
+it('#1514 S6: Send again never goes out, so the restored send and its timer stay', async () => {
+  const url = 'https://shop.example.com', name = entryName(url, 'order-1', 'A');
+  vi.spyOn(Date, 'now').mockReturnValue(Date.now());
+  localStorage.setItem(name, String(Date.now()));
+  const held = holdReadTimeouts(SEND_END_AFTER_CLOSE_MS);
+  vi.resetModules();
+  const fresh = await import('./refund-sends');
+  const sends = await showSends(fresh.useRefundSends, [url, 'order-1']);
+  const [timer] = held.keys();
+  await act(async () => fresh.beginRefundSend(url, 'order-1', 'A', { onClose: [] })('unchanged'));
+  expect([sends(), entryNames(), held.size, held.has(timer)]).toEqual([['open 1, changed 0'], [name], 1, true]);
+});
+
+it('#1514 S7: a known answer cannot end an older entry without a refund id before its limit', async () => {
+  const url = 'https://shop.example.com', name = entryName(url, 'order-1'), now = Date.now();
+  vi.spyOn(Date, 'now').mockReturnValue(now);
+  localStorage.setItem(name, String(now - 60_000));
+  const held = holdReadTimeouts(SEND_END_AFTER_CLOSE_MS - 60_000);
+  vi.resetModules();
+  const fresh = await import('./refund-sends');
+  const sends = await showSends(fresh.useRefundSends, [url, 'order-1']);
+  await act(async () => fresh.beginRefundSend(url, 'order-1', 'A', { onClose: [] })('changed'));
+  expect([sends(), entryNames(), held.size]).toEqual([['open 1, changed 0'], [name], 1]);
+  await runTimers(held);
+  expect([sends(), entryNames(), held.size]).toEqual([['open 0, changed 2'], [], 0]);
+});
+
+it('#1514 S8: two sends of the same refund keep one entry until the second ends', async () => {
+  const url = `https://${mintUuid()}.example.com`, name = entryName(url, 'order-1', 'A');
+  const endFirst = beginRefundSend(url, 'order-1', 'A', { onClose: [] });
+  const endSecond = beginRefundSend(url, 'order-1', 'A', { onClose: [] });
+  const sends = await showSends(useRefundSends, [url, 'order-1']);
+  expect([sends(), entryNames()]).toEqual([['open 2, changed 0'], [name]]);
+  await act(async () => endFirst('unchanged'));
+  expect([sends(), entryNames()]).toEqual([['open 1, changed 0'], [name]]);
+  await act(async () => endSecond('changed'));
+  expect([sends(), entryNames()]).toEqual([['open 0, changed 1'], []]);
+});
+
+it('#1514 S9: only the held refund survives a reload after another refund was answered', async () => {
+  const url = `https://${mintUuid()}.example.com`, name = entryName(url, 'order-1', 'A'), now = Date.now();
+  const clock = vi.spyOn(Date, 'now').mockReturnValue(now);
+  holdReadTimeouts(SEND_END_AFTER_CLOSE_MS);
+  beginRefundSend(url, 'order-1', 'A', { onClose: [] })('unknown');
+  beginRefundSend(url, 'order-1', 'B', { onClose: [] })('changed');
+  expect(entryNames()).toEqual([name]);
+  clock.mockReturnValue(now + 60_000);
+  const held = holdReadTimeouts(SEND_END_AFTER_CLOSE_MS - 60_000);
+  vi.resetModules();
+  const fresh = await import('./refund-sends');
+  const sends = await showSends(fresh.useRefundSends, [url, 'order-1']);
+  expect([sends(), held.size]).toEqual([['open 1, changed 0'], 1]);
+  await act(async () => fresh.beginRefundSend(url, 'order-1', 'A', { onClose: [] })('changed'));
+  expect([sends(), entryNames(), held.size]).toEqual([['open 0, changed 2'], [], 0]);
+});
+
+it('#1514 S10: after a reload an amount mismatch enables the correction as soon as the order is read again', async () => {
+  const { refund } = await loseTheAnswer();
+  const held = await loadThePageAgain();
   await settle(refund);
-  expect([startButton()?.disabled, waiting(), store.itemsRefunded()]).toEqual([false, null, 1]);
+  expect(await press('refund-send-again')).toBe(true);
+  await asked('order', 'refund', 'order', 'refund');
+  const again = store.asks[3];
+  await act(async () => again.lose(200, { results: [{ id: store.commands[1].id, status: 'rejected', released: true,
+    error: { code: 'amount_mismatch', message: 'Other rounding', data: { expectedRoundingMinor: -2 } } }] }));
+  await asked('order', 'refund', 'order', 'refund', 'order');
+  await deliver(store.asks[4]);
+  await asked('order', 'refund', 'order', 'refund', 'order', 'order');
+  expect(find<HTMLButtonElement>('refund-correction-confirm')?.disabled).toBe(true);
+  await settle(refund, again);
+  expect([find<HTMLButtonElement>('refund-correction-confirm')?.disabled, held.size, store.kinds().length]).toEqual([false, 0, 6]);
+});
+
+it('#1514 S11: the waiting text stays until the last send ends, then Refund waits for one order read', async () => {
+  const { refund } = await loseTheAnswer();
+  await signOutAndIn();
+  await settle(refund);
+  const held = await loadThePageAgain();
+  await asked('order', 'refund', 'order', 'order');
+  await settle(refund);
+  expect([startButton()?.disabled, waiting()]).toEqual([true, WAITING]);
+  const fresh = await import('./refund-sends');
+  let endB!: ReturnType<typeof beginRefundSend>;
+  await act(async () => { endB = fresh.beginRefundSend(session.url, 'order-1', 'B', refunds); });
+  expect([startButton()?.disabled, waiting()]).toEqual([true, WAITING]);
+  await act(async () => fresh.endRefundHold(session.url, 'order-1', store.commands[0].clientRefundId));
+  expect([startButton()?.disabled, waiting(), store.kinds().length, held.size]).toEqual([true, WAITING, 4, 0]);
+  await act(async () => endB('changed'));
+  await asked('order', 'refund', 'order', 'order', 'order');
+  expect([startButton()?.disabled, waiting()]).toEqual([true, null]);
+  await settle(refund);
+  expect([startButton()?.disabled, waiting(), store.kinds().length]).toEqual([false, null, 5]);
+});
+
+it('#1514 S12: malformed stored names are removed and the good entry next to them is restored', async () => {
+  const url = 'https://shop.example.com', name = entryName(url, 'order-1', 'A'), now = Date.now();
+  vi.spyOn(Date, 'now').mockReturnValue(now);
+  for (const key of ['{', 'null', '{}', '[]', JSON.stringify([url]), JSON.stringify([url, 'order-1', 'B', 'C']),
+    JSON.stringify([1, 'order-1']), JSON.stringify([url, null, 'A']), JSON.stringify([url, 'order-1', false]),
+    JSON.stringify([url, 'order-1'], null, 1), JSON.stringify([url, 'order-1', 'B'], null, 1)]) {
+    localStorage.setItem(OPEN_KEY + key, String(now));
+  }
+  localStorage.setItem(name, String(now));
+  const held = holdReadTimeouts(SEND_END_AFTER_CLOSE_MS);
+  vi.resetModules();
+  const fresh = await import('./refund-sends');
+  const sends = await showSends(fresh.useRefundSends, [url, 'order-1']);
+  expect([sends(), entryNames(), held.size]).toEqual([['open 1, changed 0'], [name], 1]);
+});
+
+it('#1514 S13: after a reload a refusal of Send again without released leaves the refund pending and the hold in place', async () => {
+  const { refund } = await loseTheAnswer();
+  const restored = await loadThePageAgain(), held = holdReadTimeouts(SEND_END_AFTER_CLOSE_MS);
+  await settle(refund);
+  expect(await press('refund-send-again')).toBe(true);
+  await asked('order', 'refund', 'order', 'refund');
+  const again = store.asks[3], name = entryName(session.url, 'order-1', store.commands[0].clientRefundId);
+  await act(async () => again.lose(200, tooMuch(store.commands[1].id)));
+  await asked('order', 'refund', 'order', 'refund', 'order');
+  await settle(refund, again);
+  expect([await records(), store.itemsRefunded()]).toEqual([['pending'], 0]);
+  expect([restored.size, held.size, entryNames(), startButton()]).toEqual([0, 1, [name], null]);
+});
+
+it('#1514 S14: when the restored limit runs out during Send again, both changes wait for Send again to end', async () => {
+  const url = 'https://shop.example.com', name = entryName(url, 'order-1', 'A'), now = 1_000_000;
+  vi.spyOn(Date, 'now').mockReturnValue(now);
+  localStorage.setItem(name, String(now));
+  const held = holdReadTimeouts(SEND_END_AFTER_CLOSE_MS);
+  vi.resetModules();
+  const fresh = await import('./refund-sends');
+  const sends = await showSends(fresh.useRefundSends, [url, 'order-1']);
+  let end!: ReturnType<typeof beginRefundSend>;
+  await act(async () => { end = fresh.beginRefundSend(url, 'order-1', 'A', { onClose: [] }); });
+  await runTimers(held);
+  expect([sends(), entryNames()]).toEqual([['open 1, changed 0'], [name]]);
+  await act(async () => end('changed'));
+  expect([sends(), entryNames()]).toEqual([['open 0, changed 2'], []]);
+});
+
+it('#1514 S15: a second reload during Send again restores one send with the limit counted from the start of Send again', async () => {
+  const url = 'https://shop.example.com', name = entryName(url, 'order-1', 'A'), now = 1_000_000;
+  const clock = vi.spyOn(Date, 'now').mockReturnValue(now);
+  localStorage.setItem(name, String(now));
+  holdReadTimeouts(SEND_END_AFTER_CLOSE_MS);
+  vi.resetModules();
+  const fresh = await import('./refund-sends');
+  await showSends(fresh.useRefundSends, [url, 'order-1']);
+  clock.mockReturnValue(now + 60_000);
+  await act(async () => { fresh.beginRefundSend(url, 'order-1', 'A', { onClose: [] }); });
+  act(() => root.unmount());
+  clock.mockReturnValue(now + 90_000);
+  const held = holdReadTimeouts(SEND_END_AFTER_CLOSE_MS - 30_000);
+  vi.resetModules();
+  const second = await import('./refund-sends');
+  const sends = await showSends(second.useRefundSends, [url, 'order-1']);
+  expect([sends(), held.size, entryNames()]).toEqual([['open 1, changed 0'], 1, [name]]);
+  await runTimers(held);
+  expect([sends(), entryNames()]).toEqual([['open 0, changed 1'], []]);
 });
 
 it('h7: a stored time in the future holds for the limit and no longer; one that is over, or is no time, holds nothing and is removed', async () => {
@@ -1580,9 +1818,9 @@ it('h7: a stored time in the future holds for the limit and no longer; one that 
   expect([sends()[0], entryNames()]).toEqual(['open 0, changed 1', []]);
 });
 
-it('h8: the stored entry has the address and the order id as its key and only a time as its value, and goes after a known answer', async () => {
+it('h8: the stored entry has the address, order id and refund id as its key and only a time as its value, and goes after a known answer', async () => {
   const { refund } = await loseTheAnswer();
-  expect(entryNames()).toEqual([`vendurepos.refund_open.["${session.url}","order-1"]`]);
+  expect(entryNames()).toEqual([`vendurepos.refund_open.["${session.url}","order-1","${store.commands[0].clientRefundId}"]`]);
   expect(localStorage.getItem(entryNames()[0])).toMatch(/^\d+$/);
   refund.work();
   expect(await press('refund-send-again')).toBe(true);
@@ -1590,22 +1828,24 @@ it('h8: the stored entry has the address and the order id as its key and only a 
   expect([await records(), entryNames()]).toEqual([['applied'], []]);
 });
 
-it('h8: the time is stored when a send starts and again when its answer is lost, and stays while any send is open', async () => {
+it('h8: the time is stored when a send starts and again when its answer is lost, separately for each refund', async () => {
   const url = `https://${mintUuid()}.example.com`, clock = vi.spyOn(Date, 'now');
-  const stored = () => localStorage.getItem(entryName(url, 'order-1'));
+  const stored = (id: string) => localStorage.getItem(entryName(url, 'order-1', id));
   holdReadTimeouts(SEND_END_AFTER_CLOSE_MS);
   await showSends(useRefundSends, [url, 'order-1']);
   const begin = (refundId: string, now: number) => { clock.mockReturnValue(now); return beginRefundSend(url, 'order-1', refundId, { onClose: [] }); };
   await act(async () => {
     const endA = begin('A', 1000);
-    expect(stored()).toBe('1000');
+    expect(stored('A')).toBe('1000');
     clock.mockReturnValue(5000);
     endA('unknown');
-    expect(stored()).toBe('5000');
-    begin('B', 6000)('changed');
-    expect(stored()).toBe('6000');
+    expect(stored('A')).toBe('5000');
+    const endB = begin('B', 6000);
+    expect([stored('A'), stored('B')]).toEqual(['5000', '6000']);
+    endB('changed');
+    expect([stored('A'), stored('B')]).toEqual(['5000', null]);
     begin('A', 7000)('changed');
-    expect(stored()).toBeNull();
+    expect(stored('A')).toBeNull();
   });
 });
 

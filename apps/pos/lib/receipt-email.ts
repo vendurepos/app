@@ -12,8 +12,8 @@ import type { AppT } from './app-strings';
  * - rate_limited: the per-user per-minute cap was hit (429 rate_limited).
  * - order_limit: the order's own send cap was hit (429 order_send_limit).
  * - daily_limit: a user or channel daily cap was hit (429 user_daily_limit or channel_daily_limit); `retryAt` (epoch ms) when the store said when.
- * - unknown: the request threw (network, timeout) or a timeout or gateway status answered (408, 502, 503, 504, 524), so the send may or may not have happened.
- * - failed: any other answer: another 5xx, an unknown code, a non-JSON body or a 2xx that is not the route's.
+ * - unknown: the email may have been sent after a lost answer, a 408, a server error or an unclear 202.
+ * - failed: any other answer, such as a 200 or a refusal we do not know.
  */
 export type ReceiptEmailFailureCode = 'invalid' | 'disabled' | 'forbidden' | 'unauthorized' | 'order_gone' | 'not_till_order'
   | 'rate_limited' | 'order_limit' | 'daily_limit' | 'unknown' | 'failed';
@@ -21,8 +21,6 @@ export type ReceiptEmailFailure = { code: ReceiptEmailFailureCode; retryAt?: num
 
 // A hung send must end. The route is not idempotent, so a timeout reads as unknown (unknown), never as a retry.
 export const RECEIPT_EMAIL_TIMEOUT_MS = 20_000;
-// Answers that may come after the store sent the email: a request timeout (408), a gateway's error (502, 503, 504) or Cloudflare's timeout (524).
-const UNKNOWN_STATUSES = new Set([408, 502, 503, 504, 524]);
 
 // The failure code for each `status code` refusal the plugin's receipt-email route writes (packages/vendure-plugin/README.md, "Receipt email").
 const REFUSALS: Record<string, ReceiptEmailFailureCode> = {
@@ -45,7 +43,7 @@ export function canEmailReceipt(capabilities: ServerCapabilities | undefined): b
  */
 export async function sendReceiptEmail(context: SyncContext, orderCode: string, address: string): Promise<ReceiptEmailFailure | null> {
   // One timer covers the request and the body read; an abort rejects either, as a network failure would. A body read
-  // cut off by it is unknown whatever the status (a 202 may have sent); a body read in full that isn't the route's stays FAILED.
+  // cut off by it leaves the send unclear whatever the status.
   const abort = new AbortController();
   const timer = setTimeout(() => abort.abort(), RECEIPT_EMAIL_TIMEOUT_MS);
   let response: Response;
@@ -59,9 +57,9 @@ export async function sendReceiptEmail(context: SyncContext, orderCode: string, 
     body = await response.json().catch(() => null);
   } finally { clearTimeout(timer); }
   if (abort.signal.aborted) return { code: 'unknown' };
-  // Queued only on the route's own answer: a 2xx from anything else (a proxy's page) sent nothing.
+  // Only a 202 with queued set to true confirms the send. Any other 202 leaves it unclear.
   if (response.status === 202 && body?.queued === true) return null;
-  if (UNKNOWN_STATUSES.has(response.status)) return { code: 'unknown' };
+  if (response.status >= 500 || response.status === 408 || response.status === 202) return { code: 'unknown' };
   const code = typeof body?.code === 'string' ? body.code : undefined;
   if (response.status === 401 || response.status === 403) return { code: code === 'forbidden' ? 'forbidden' : 'unauthorized' };
   if (response.status === 404 && !code) return { code: 'disabled' };

@@ -8,6 +8,7 @@ import { TallyCommand } from '../entities/tally-command.entity';
 import type { AnyCommandEnvelope, CommandResult } from '../vendored/commands';
 import { commandFingerprint } from '../vendored/fingerprint';
 import { TransientCommandError, transientKind } from './errors';
+import { withoutTillClock } from './till-clock';
 
 // ADR 0002 §2: a second claim for the same id waits this long on the uncommitted row.
 export const CLAIM_LOCK_TIMEOUT = '5s';
@@ -120,7 +121,7 @@ export function transientAfterClaim(id: string, error: unknown, claimed: boolean
 
 /** ADR-068 d5 and N6: a recorded command id's answer, the same for every command. */
 export function replayAnswer(ctx: RequestContext, command: AnyCommandEnvelope, existing: TallyCommand): CommandResult {
-  const fingerprint = commandFingerprint(command);
+  const fingerprint = commandFingerprint(withoutTillClock(command));
   // N6: another channel's command id never replays that channel's answer.
   if (existing.channelId !== String(ctx.channelId)) {
     return refuse(command.id, 'idempotency_mismatch', 'Command id was already used in another channel',
@@ -150,7 +151,7 @@ export async function claim(
   const repository = connection.getRepository(tx, TallyCommand);
   const runner = repository.manager.queryRunner!;
   const table = ledgerTablePath(repository);
-  const fingerprint = commandFingerprint(command);
+  const fingerprint = commandFingerprint(withoutTillClock(command));
   await runner.query(`SET LOCAL lock_timeout = '${CLAIM_LOCK_TIMEOUT}'`);
   const rows = clientOrderId !== undefined
     ? await runner.query(
