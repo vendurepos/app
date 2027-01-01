@@ -75,13 +75,14 @@ export function ProductsPanel({ products, traits, currency, session, searchText,
     let input = variantUpdateInput(row.id, edit, currency);
     if (input && edit.field === 'stock') {
       const routed = await saveStock(sessionContext(session), row.id, row.stockText, edit.text);
-      if (routed !== false) { setError(routed); if (routed === null || routed === 'stock_changed') refreshCatalogue(); return routed === null; }
+      if (routed !== false) { setError(routed); if (routed === null || routed === 'stock_changed' || routed === 'unknown') refreshCatalogue(); return routed === null; }
       const checked = await checkStockEdit(sessionContext(session), row.id, edit, row.stockText);
       if (typeof checked === 'string') { setError(checked); if (checked === 'stock_changed') refreshCatalogue(); return false; }
       input = checked;
     }
     if (!input) { setError(edit.field === 'price' ? 'price_invalid' : 'stock_invalid'); return false; }
     const failure = await saveVariantUpdate(sessionContext(session), input); setError(failure);
+    if (failure === 'unknown') refreshCatalogue();
     if (failure) return false;
     refreshCatalogue(); return true;
   }, [currency, session]);

@@ -27,7 +27,7 @@ function useOnline(): boolean {
   return online;
 }
 export function CustomerSheet({ session, row, open, onClose, onSaved, onOpenOrder, canRemoveAddress = false, onAddressRemoved }: {
-  session: Session; row: CustomerRow | null; open: boolean; onClose(): void; onSaved(customer: Customer): void;
+  session: Session; row: CustomerRow | null; open: boolean; onClose(unclear: boolean): void; onSaved(customer: Customer): void;
   onOpenOrder?: (row: OrderHistoryRow) => void; canRemoveAddress?: boolean; onAddressRemoved?: () => void;
 }): JSX.Element {
   const t = useAppT();
@@ -36,6 +36,7 @@ export function CustomerSheet({ session, row, open, onClose, onSaved, onOpenOrde
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const counter = useRef(0);
+  const unclear = useRef(false);
   const noteCounter = useRef(0); // Bumped when the sheet closes or reopens, so a late add answer lands nowhere.
   const online = useOnline();
   const groupsText = customerGroupsText(row);
@@ -69,6 +70,7 @@ export function CustomerSheet({ session, row, open, onClose, onSaved, onOpenOrde
   const [adding, setAdding] = useState(false);
   const noteMessage = adding ? null : row && noteMayBeSaved(session, row.id, note) ? customerNoteErrorText('unknown', t) : noteError;
   useEffect(() => {
+    if (open) unclear.current = false;
     if (open) { setValues(customerFormValues(row)); setError(null); setSaving(false); setNote(''); setNoteError(null); setAdding(false);
       setConfirming(null); setRemoving(false); setRemoveError(null); }
     return () => { counter.current += 1; noteCounter.current += 1; removeCounter.current += 1; };
@@ -93,10 +95,11 @@ export function CustomerSheet({ session, row, open, onClose, onSaved, onOpenOrde
       const result = await removeCustomerAddress(sessionContext(session), confirming, t);
       if (request !== removeCounter.current) return;
       setConfirming(null);
+      if ('unclear' in result && result.unclear) unclear.current = true;
       if ('ok' in result) { setAddressVersion(version => version + 1); onAddressRemoved?.(); } else setRemoveError(result.error);
     } finally { if (request === removeCounter.current) setRemoving(false); }
   };
-  const close = () => { if (saving || removing) return; counter.current += 1; onClose(); };
+  const close = () => { if (saving || removing) return; counter.current += 1; onClose(unclear.current); };
   const name = row ? `${row.firstName} ${row.lastName}`.trim() || row.email : '';
   const addressUnsaved = Object.keys(addressChange).length > 0;
   const save = async () => {
@@ -105,6 +108,7 @@ export function CustomerSheet({ session, row, open, onClose, onSaved, onOpenOrde
     try {
       const result = await saveCustomer(sessionContext(session), row, values, t, source.stored ? { stored: source.stored, edited: addressValue } : undefined);
       if (request !== counter.current) return;
+      if ('unclear' in result && result.unclear) unclear.current = true;
       if ('customer' in result) onSaved(result.customer);
       else setError(result.error);
     } finally { if (request === counter.current) setSaving(false); }

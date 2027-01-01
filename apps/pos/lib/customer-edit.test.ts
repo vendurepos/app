@@ -42,9 +42,9 @@ it('trims create fields, omits an empty phone and requires email', () => {
 it('reads its lines from the catalogue', () => {
   const keyT = ((key: string) => key) as AppT;
   expect(customerInput({ ...values, email: ' ' }, keyT)).toEqual({ error: 'vendurepos.customer_edit.email_required' });
-  expect(customerSaveError(new CustomerServiceError('network', 'x'), keyT)).toBe('vendurepos.customer_edit.offline');
-  expect(customerSaveError(new CustomerServiceError('server', 'x'), keyT)).toBe('vendurepos.customer_edit.save_failed_detail');
-  expect(customerSaveError(new Error('x'), keyT)).toBe('vendurepos.customer_edit.save_failed_retry');
+  expect(customerSaveError(new CustomerServiceError('network', 'x'), keyT)).toBe('vendurepos.customer_edit.save_unknown');
+  expect(customerSaveError(new CustomerServiceError('server', 'x'), keyT)).toBe('vendurepos.customer_edit.save_unknown');
+  expect(customerSaveError(new Error('x'), keyT)).toBe('vendurepos.customer_edit.save_unknown');
   expect(customerSaveError(new ConnectorUnauthorizedError('x', 403), keyT)).toBe('vendurepos.customer_edit.save_forbidden');
   expect(customerSaveError(new ConnectorUnauthorizedError('x', 401), keyT)).toBe('vendurepos.catalogue_notice.session_ended');
   const shared = { billing: { address1: '12 Engine Row', city: 'London', country: 'GB' }, shipping: { address1: '12 Engine Row', city: 'London', country: 'GB' } };
@@ -89,18 +89,42 @@ it.each([[403, "This till's role can't add or change the store's customers. Ask 
   vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response('', { status })));
   await expect(saveCustomer(context, null, values, englishT)).resolves.toEqual({ error });
 });
-it('maps a rejected fetch to the offline words', async () => {
-  vi.stubGlobal('fetch', vi.fn().mockRejectedValue(new TypeError('Failed to fetch')));
-  await expect(saveCustomer(context, null, values, englishT)).resolves.toEqual({ error: 'The till is offline. Customers are saved straight to the store, so connect to add or change one.' });
+const saveUnknown = "The store didn't answer clearly, so this customer may already be saved. Close this customer and check the list before you save again.";
+it.each([null, 500, 408, 200])('reports an unclear customer create or change for %s without a usable answer', async status => {
+  for (const target of [null, row]) {
+    const stub = vi.fn<typeof fetch>();
+    if (target) stub.mockResolvedValueOnce(new Response(JSON.stringify({ data: { customer: raw } })));
+    if (status === null) stub.mockRejectedValueOnce(new TypeError('Failed to fetch'));
+    else stub.mockResolvedValueOnce(new Response('{}', { status }));
+    vi.stubGlobal('fetch', stub);
+    await expect(saveCustomer(context, target, { ...values, lastName: 'King' }, englishT))
+      .resolves.toStrictEqual({ error: saveUnknown, unclear: true });
+    expect(stub).toHaveBeenCalledTimes(target ? 2 : 1);
+  }
 });
-it('shows the GraphQL reason without the connector prefix', async () => {
-  vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response(JSON.stringify({ errors: [{ message: 'boom' }] }))));
-  await expect(saveCustomer(context, null, values, englishT)).resolves.toEqual({ error: "The store didn't save this customer: boom." });
+it.each([[200, 'boom'], [400, '400: boom']] as const)('shows the refusal without the connector prefix for HTTP %i', async (status, reason) => {
+  for (const target of [null, row]) {
+    const stub = vi.fn<typeof fetch>();
+    if (target) stub.mockResolvedValueOnce(new Response(JSON.stringify({ data: { customer: raw } })));
+    vi.stubGlobal('fetch', stub.mockResolvedValueOnce(new Response(JSON.stringify({ errors: [{ message: 'boom' }] }), { status })));
+    await expect(saveCustomer(context, target, { ...values, firstName: 'Ann', lastName: 'King' }, englishT))
+      .resolves.toStrictEqual({ error: `The store didn't save this customer: ${reason}.` });
+  }
+});
+it('warns that the fields may be saved when the store refuses the address', async () => {
+  vi.stubGlobal('fetch', vi.fn<typeof fetch>()
+    .mockResolvedValueOnce(new Response(JSON.stringify({ data: { customers: { totalItems: 1, items: [raw] } } })))
+    .mockResolvedValueOnce(new Response(JSON.stringify({ data: { customer: raw } })))
+    .mockResolvedValueOnce(new Response(JSON.stringify({ data: { updateCustomer: { ...raw, lastName: 'King' } } })))
+    .mockResolvedValueOnce(new Response(JSON.stringify({ errors: [{ message: 'Bad postcode' }] }))));
+  const edited = { billing: { address1: '5 Mill Lane', country: 'GB' } };
+  await expect(saveCustomer(context, row, { ...values, lastName: 'King' }, englishT, { stored: {}, edited })).resolves.toStrictEqual({
+    error: 'The store refused a part of this change: Bad postcode. Another part may be saved. Close this customer and open it again to check.', unclear: true });
 });
 it('maps API errors and unknown errors, and preserves arbitrary store refusals', () => {
-  expect(customerSaveError(new CustomerServiceError('server', 'Vendure API error: 500'), englishT)).toBe("The store didn't save this customer: 500.");
+  expect(customerSaveError(new CustomerServiceError('server', 'Vendure API error: 500'), englishT)).toBe(saveUnknown);
   expect(customerSaveError(new CustomerServiceError('invalid', 'A different store reason'), englishT)).toBe('A different store reason');
-  expect(customerSaveError(new Error('unknown'), englishT)).toBe("The store didn't save this customer. Try again.");
+  expect(customerSaveError(new Error('unknown'), englishT)).toBe(saveUnknown);
 });
 it('makes no request for an empty edit patch or missing email', async () => {
   const fetchStub = vi.fn();
@@ -206,21 +230,35 @@ it('gives a customer with no address a billing address only, and an untouched or
     province: '', postalCode: '', countryCode: 'GB', phoneNumber: '', defaultBillingAddress: true } });
   expect(more).toEqual([]);
 });
-it('a customer created with an address whose write then fails reports the create and the reason', async () => {
+const addressUnknown = 'The customer was added, but the address may not be saved. Close this customer, then open it from the list to check.';
+it('reports the create and an unclear address when the store stops answering', async () => {
   const stub = vi.fn<typeof fetch>()
     .mockResolvedValueOnce(new Response(JSON.stringify({ data: { createCustomer: raw } })))
+    .mockResolvedValueOnce(new Response(JSON.stringify({ data: { customer: raw } })))
     .mockRejectedValue(new TypeError('Failed to fetch'));
   vi.stubGlobal('fetch', stub);
   const billing = { address1: '5 Mill Lane', city: 'Leeds', country: 'GB' };
-  await expect(saveCustomer(context, null, values, englishT, { stored: {}, edited: { billing } })).resolves.toEqual({
-    error: 'The customer was added without the address. Edit the customer to add it. The till is offline. Customers are saved straight to the store, so connect to add or change one.' });
+  await expect(saveCustomer(context, null, values, englishT, { stored: {}, edited: { billing } })).resolves.toStrictEqual({
+    error: addressUnknown, unclear: true });
   expect(JSON.parse(stub.mock.calls[0][1]!.body as string).query).toContain('createCustomer(');
   stub.mockReset()
     .mockResolvedValueOnce(new Response(JSON.stringify({ data: { createCustomer: raw } })))
     .mockRejectedValue(new TypeError('Failed to fetch'));
   const keyT = ((key: string) => key) as AppT;
-  await expect(saveCustomer(context, null, values, keyT, { stored: {}, edited: { billing } })).resolves.toEqual({
-    error: 'vendurepos.customer_edit.address_after_create vendurepos.customer_edit.offline' });
+  await expect(saveCustomer(context, null, values, keyT, { stored: {}, edited: { billing } })).resolves.toStrictEqual({
+    error: 'vendurepos.customer_edit.address_unknown', unclear: true });
+});
+it.each([1, 2])('reports a refusal on the last of %i addresses after creating the customer', async count => {
+  const stub = vi.fn<typeof fetch>()
+    .mockResolvedValueOnce(new Response(JSON.stringify({ data: { createCustomer: raw } })))
+    .mockResolvedValueOnce(new Response(JSON.stringify({ data: { customer: raw } })));
+  if (count === 2) stub.mockResolvedValueOnce(new Response(JSON.stringify({ data: { createCustomerAddress: { id: 'a1' } } })));
+  vi.stubGlobal('fetch', stub.mockResolvedValueOnce(new Response(JSON.stringify({ errors: [{ message: 'Bad postcode' }] }))));
+  const billing = { address1: '5 Mill Lane', country: 'GB' };
+  const edited = count === 1 ? { billing } : { billing, shipping: { ...billing, address1: '6 Mill Lane' } };
+  const error = count === 1 ? "The customer was added without the address. Edit the customer to add it. The store didn't save this customer: Bad postcode." : addressUnknown;
+  await expect(saveCustomer(context, null, values, englishT, { stored: {}, edited })).resolves.toStrictEqual({ error, unclear: true });
+  expect(stub).toHaveBeenCalledTimes(2 + count);
 });
 it('follows billing for a shipping address shown as Same as billing, and refuses an incomplete or removed address before any request', async () => {
   const shared = { billing: { address1: '12 Engine Row', city: 'London', country: 'GB' }, shipping: { address1: '12 Engine Row', city: 'London', country: 'GB' } };

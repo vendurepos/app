@@ -81,11 +81,13 @@ it('removes one address and maps every refusal to its text', async () => {
     [json({ errors: [{ message: 'Address is in use' }] }), { error: "The store didn't remove this address, so it is still saved: Address is in use." }],
     [json({ data: { deleteCustomerAddress: { success: false } } }), { error: "The store didn't remove this address, so it is still saved. Try again." }],
     [json({ errors: [{ message: 'No Address with the id "a1" could be found', extensions: { code: 'ENTITY_NOT_FOUND' } }], data: null }), { ok: true }],
-    [new TypeError('Failed to fetch'), { error: 'The till lost the store before it answered, so this address may not be removed. Close and reopen the customer to check.' }],
+    [new TypeError('Failed to fetch'), { error: 'The till lost the store before it answered, so this address may not be removed. Close and reopen the customer to check.', unclear: true }],
+    [json({ errors: [{ message: 'Address is in use' }] }, 502), { error: "The store didn't remove this address, so it is still saved: Address is in use." }],
+    [json({}, 400), { error: "The store didn't remove this address, so it is still saved. Try again." }],
   ];
   for (const [answer, expected] of answers) {
     vi.stubGlobal('fetch', answer instanceof Error ? vi.fn().mockRejectedValue(answer) : vi.fn().mockResolvedValue(answer));
-    await expect(removeCustomerAddress(context, 'a1', englishT)).resolves.toEqual(expected);
+    await expect(removeCustomerAddress(context, 'a1', englishT)).resolves.toStrictEqual(expected);
   }
 });
 
@@ -99,16 +101,19 @@ it('reads its lines from the catalogue', async () => {
     'vendurepos.customer_address_remove.confirm_question', 'vendurepos.customer_address_remove.last_billing_shipping',
   ]);
   expect(removeConfirmText(shipping, [shipping, billing], 'Ada Lovelace', keyT)[1]).toBe('vendurepos.customer_address_remove.next_shipping');
-  const answers: [Response | Error, string][] = [
+  const answers: [Response | Error, string, true?][] = [
     [new Response('', { status: 401 }), 'vendurepos.catalogue_notice.session_ended'],
     [json({}, 403), 'vendurepos.customer_address_remove.forbidden'],
     [json({ errors: [{ message: 'Address is in use' }] }), 'vendurepos.customer_address_remove.failed_detail'],
     [json({ data: { deleteCustomerAddress: { success: false } } }), 'vendurepos.customer_address_remove.failed_retry'],
-    [new TypeError('Failed to fetch'), 'vendurepos.customer_address_remove.unreached'],
+    [new TypeError('Failed to fetch'), 'vendurepos.customer_address_remove.unreached', true],
+    [new Response('', { status: 502 }), 'vendurepos.customer_address_remove.unreached', true],
+    [json({}, 408), 'vendurepos.customer_address_remove.unreached', true],
+    [json({}), 'vendurepos.customer_address_remove.unreached', true],
   ];
-  for (const [answer, error] of answers) {
+  for (const [answer, error, unclear] of answers) {
     vi.stubGlobal('fetch', answer instanceof Error ? vi.fn().mockRejectedValue(answer) : vi.fn().mockResolvedValue(answer));
-    await expect(removeCustomerAddress(context, 'a1', keyT)).resolves.toEqual({ error });
+    await expect(removeCustomerAddress(context, 'a1', keyT)).resolves.toStrictEqual(unclear ? { error, unclear } : { error });
   }
 });
 

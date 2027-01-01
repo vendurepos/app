@@ -9,7 +9,7 @@ import { sessionContext, type Session } from './session';
 /** Vendure permissions that let a role change a variant's price, stock and stock tracking (updateProductVariants). */
 export const CATALOGUE_EDIT_PERMISSIONS = ['UpdateCatalog', 'UpdateProduct'];
 /** Why an inline product edit was not saved; productEditText gives its words. */
-export type ProductEditError = 'price_invalid' | 'stock_invalid' | 'forbidden' | 'failed' | 'stock_changed';
+export type ProductEditError = 'price_invalid' | 'stock_invalid' | 'forbidden' | 'failed' | 'unknown' | 'stock_changed';
 
 export function productEditText(error: ProductEditError, t: AppT): string {
   switch (error) {
@@ -17,6 +17,7 @@ export function productEditText(error: ProductEditError, t: AppT): string {
     case 'stock_invalid': return t('vendurepos.product_edit.stock_invalid');
     case 'forbidden': return t('vendurepos.product_edit.forbidden');
     case 'failed': return t('vendurepos.product_edit.failed');
+    case 'unknown': return t('vendurepos.product_edit.unknown');
     case 'stock_changed': return t('vendurepos.product_edit.stock_changed');
   }
 }
@@ -151,10 +152,11 @@ export async function saveVariantUpdate(context: SyncContext, input: VariantUpda
     const response = await fetch(`${context.baseUrl}/admin-api`, { method: 'POST',
       headers: { 'Content-Type': 'application/json', ...context.headers }, body: JSON.stringify({ query, variables: { input: [input] } }) });
     if (response.status === 401 || response.status === 403) return 'forbidden';
-    const body = await response.json();
+    const body = response.ok ? await response.json() : (await response.json().catch(() => null) ?? {});
+    if ((response.status >= 500 || response.status === 408) && !body.errors?.length) return 'unknown';
     if (body.errors?.[0]?.extensions?.code === 'FORBIDDEN') return 'forbidden';
     return response.ok && !body.errors?.length ? null : 'failed';
-  } catch { return 'failed'; }
+  } catch { return 'unknown'; }
 }
 /** 10.2: the stock edit as one compare-and-set on the plugin's POST /tally/v1/variants/:id/stock (plugin README). null: saved; a code: why not; false: a plugin without the route (a 404 with no `code`), so the caller takes checkStockEdit + saveVariantUpdate. */
 export async function saveStock(context: SyncContext, variantId: string, shown: string, text: string): Promise<ProductEditError | null | false> {
@@ -166,12 +168,13 @@ export async function saveStock(context: SyncContext, variantId: string, shown: 
     const body = await response.json().catch(() => null);
     const code = typeof body?.code === 'string' ? body.code : undefined;
     if (response.status === 404 && !code) return false;
-    // Saved only when the route echoes the figure sent: a 200 from anything else (a proxy's HTML page) wrote nothing.
-    if (response.ok) return body?.saleable === saleable ? null : 'failed';
+    // Only the figure we sent confirms the save. A proxy page tells us nothing.
+    if (response.ok) return body?.saleable === saleable ? null : code ? 'failed' : 'unknown';
+    if ((response.status >= 500 || response.status === 408) && !code) return 'unknown';
     // The store already holds the figure sent (a resend after a lost answer): the edit is saved.
     if (response.status === 409 && code === 'stock_changed') return body.saleable === saleable ? null : 'stock_changed';
     return 'failed';
-  } catch { return 'failed'; }
+  } catch { return 'unknown'; }
 }
 
 /** The product the edit sheet is open on. Cleared whenever the sheet's gate is shut, so a session replaced in place (a 401, then signing in again) never reopens the sheet on its own (#883). */
