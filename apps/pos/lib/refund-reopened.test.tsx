@@ -1667,6 +1667,57 @@ it('#1514 S12: malformed stored names are removed and the good entry next to the
   expect([sends(), entryNames(), held.size]).toEqual([['open 1, changed 0'], [name], 1]);
 });
 
+it('#1514 S13: after a reload a refusal of Send again without released leaves the refund pending and the hold in place', async () => {
+  const { refund } = await loseTheAnswer();
+  const restored = await loadThePageAgain(), held = holdReadTimeouts(SEND_END_AFTER_CLOSE_MS);
+  await settle(refund);
+  expect(await press('refund-send-again')).toBe(true);
+  await asked('order', 'refund', 'order', 'refund');
+  const again = store.asks[3], name = entryName(session.url, 'order-1', store.commands[0].clientRefundId);
+  await act(async () => again.lose(200, tooMuch(store.commands[1].id)));
+  await asked('order', 'refund', 'order', 'refund', 'order');
+  await settle(refund, again);
+  expect([await records(), store.itemsRefunded()]).toEqual([['pending'], 0]);
+  expect([restored.size, held.size, entryNames(), startButton()]).toEqual([0, 1, [name], null]);
+});
+
+it('#1514 S14: when the restored limit runs out during Send again, both changes wait for Send again to end', async () => {
+  const url = 'https://shop.example.com', name = entryName(url, 'order-1', 'A'), now = 1_000_000;
+  vi.spyOn(Date, 'now').mockReturnValue(now);
+  localStorage.setItem(name, String(now));
+  const held = holdReadTimeouts(SEND_END_AFTER_CLOSE_MS);
+  vi.resetModules();
+  const fresh = await import('./refund-sends');
+  const sends = await showSends(fresh.useRefundSends, [url, 'order-1']);
+  let end!: ReturnType<typeof beginRefundSend>;
+  await act(async () => { end = fresh.beginRefundSend(url, 'order-1', 'A', { onClose: [] }); });
+  await runTimers(held);
+  expect([sends(), entryNames()]).toEqual([['open 1, changed 0'], [name]]);
+  await act(async () => end('changed'));
+  expect([sends(), entryNames()]).toEqual([['open 0, changed 2'], []]);
+});
+
+it('#1514 S15: a second reload during Send again restores one send with the limit counted from the start of Send again', async () => {
+  const url = 'https://shop.example.com', name = entryName(url, 'order-1', 'A'), now = 1_000_000;
+  const clock = vi.spyOn(Date, 'now').mockReturnValue(now);
+  localStorage.setItem(name, String(now));
+  holdReadTimeouts(SEND_END_AFTER_CLOSE_MS);
+  vi.resetModules();
+  const fresh = await import('./refund-sends');
+  await showSends(fresh.useRefundSends, [url, 'order-1']);
+  clock.mockReturnValue(now + 60_000);
+  await act(async () => { fresh.beginRefundSend(url, 'order-1', 'A', { onClose: [] }); });
+  act(() => root.unmount());
+  clock.mockReturnValue(now + 90_000);
+  const held = holdReadTimeouts(SEND_END_AFTER_CLOSE_MS - 30_000);
+  vi.resetModules();
+  const second = await import('./refund-sends');
+  const sends = await showSends(second.useRefundSends, [url, 'order-1']);
+  expect([sends(), held.size, entryNames()]).toEqual([['open 1, changed 0'], 1, [name]]);
+  await runTimers(held);
+  expect([sends(), entryNames()]).toEqual([['open 0, changed 1'], []]);
+});
+
 it('h7: a stored time in the future holds for the limit and no longer; one that is over, or is no time, holds nothing and is removed', async () => {
   const url = 'https://shop.example.com', now = Date.now();
   vi.spyOn(Date, 'now').mockReturnValue(now);

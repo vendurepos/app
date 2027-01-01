@@ -9,7 +9,7 @@ const NONE = { open: 0, changed: 0, uncounted: 0 };
 const sends = new Map<string, typeof NONE>();
 const listeners = new Set<() => void>();
 const sendsKey = (url: string, orderId: string) => JSON.stringify([url, orderId]);
-/** Keep the time in ms per refund so its answer can end the hold after a reload (#1514). */
+/** The time in ms of each open refund send, kept over a reload, which must not turn Refund on (#1482). It names the refund, so that refund's answer can end the hold (#1514). */
 const OPEN_KEY = 'vendurepos.refund_open.';
 const openByRefund = new Map<string, number>();
 /** Without storage (the native app), or when a call throws, sends are in memory only. */
