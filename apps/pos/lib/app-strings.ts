@@ -753,6 +753,7 @@ export const APP_EN = {
   'vendurepos.refund_sheet.send_again': 'Send again',
   'vendurepos.refund_sheet.cancel': 'Cancel',
   'vendurepos.refund_sheet.start': 'Refund',
+  'vendurepos.refund_sheet.waiting': "The store hasn't confirmed the last refund on this order yet, so Refund is off. It comes on again by itself within a few minutes.",
   'vendurepos.refund_sheet.elsewhere': "{amount} of what is left to refund was not paid at the till. Refund that part in the store's dashboard.",
   'vendurepos.refund_sheet.left_one': '{count} left to refund',
   'vendurepos.refund_sheet.left_other': '{count} left to refund',

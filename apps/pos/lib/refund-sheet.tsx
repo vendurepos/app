@@ -98,7 +98,7 @@ export function RefundSheet({ order, stale = false, session, cashierRef, cashier
   }, [refunds, order.id, order.currencyCode]);
 
   const units = { precision: sessionMoneyPrecision(session), currency: order.currencyCode };
-  const { changed: sendsChanged } = useRefundSends(session.url, order.id);
+  const { open, changed: sendsChanged } = useRefundSends(session.url, order.id);
   // Send again can be for a refund another sheet of this order sent: once that send has ended, its stored answer is shown here (#1474).
   // Nothing is sent, and useOrderDetail reads the order again.
   useEffect(() => {
@@ -278,7 +278,10 @@ export function RefundSheet({ order, stale = false, session, cashierRef, cashier
       ) : null}
       {!resend && !correction && !formOpen ? (
         lines.length > 0 || payable.amountMinor > 0 || payable.shippingMinor > 0 ? needsRegister ?? (
-          <Button testID="refund-start" disabled={sending || stale} onPress={() => { setMessage(null); mintIds(); setFormOpen(true); }}><Text>{t('vendurepos.refund_sheet.start')}</Text></Button>
+          <>
+            <Button testID="refund-start" disabled={sending || stale} onPress={() => { setMessage(null); mintIds(); setFormOpen(true); }}><Text>{t('vendurepos.refund_sheet.start')}</Text></Button>
+            {open > 0 && !sending ? <Text testID="refund-waiting" className="text-sm text-muted-foreground">{t('vendurepos.refund_sheet.waiting')}</Text> : null}
+          </>
         ) : elsewhere
       ) : null}
       {!resend && !correction && formOpen ? (
