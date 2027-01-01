@@ -15,7 +15,7 @@ import type { CustomerRow } from './customer-list';
 import { CustomerSheet } from './customer-sheet';
 import type { Session } from './session';
 
-// The customer sheet's parts, for the last two tests: what the note box and its button were last given. A disabled button does nothing.
+// The customer sheet's parts, for the tests that render the customer sheet: what the note box and its button were last given. A disabled button does nothing.
 let typeNote: (text: string) => void;
 let typedNote: string;
 let pressAdd: () => void;
@@ -77,7 +77,7 @@ it('addCustomerNote POSTs the trimmed note as a private note on that customer an
   vi.stubGlobal('fetch', fetch);
   expect(await addCustomerNote(context, 'c1', '  Oat milk \n')).toEqual({ ok: true });
   expect(fetch).toHaveBeenCalledExactlyOnceWith(`${context.baseUrl}/admin-api`, {
-    method: 'POST', headers: { 'Content-Type': 'application/json', ...context.headers }, signal: context.signal,
+    method: 'POST', headers: { 'Content-Type': 'application/json', ...context.headers }, signal: expect.any(AbortSignal),
     body: JSON.stringify({ query: ADD_CUSTOMER_NOTE_MUTATION, variables: { input: { id: 'c1', note: 'Oat milk', isPublic: false } } }),
   });
   expect(JSON.parse(fetch.mock.calls[0][1].body).variables).toEqual({ input: { id: 'c1', note: 'Oat milk', isPublic: false } });
@@ -141,7 +141,7 @@ it('customerNoteErrorText words each code in full', () => {
 });
 
 // app#1476: the hook rendered for real, against a store that answers only when told to.
-type Call = { url: string; query?: string; signal?: AbortSignal | null; answered?: true; answer(body: unknown): Promise<void>; lose(): Promise<void> };
+type Call = { url: string; query?: string; signal?: AbortSignal | null; answered?: true; answer(body: unknown): Promise<void>; lose(): Promise<void>; stall(status: number): Promise<void> };
 let calls: Call[];
 let root: { render(node: unknown): void; unmount(): void } | undefined;
 let page: HTMLElement;
@@ -158,7 +158,9 @@ function startSilentStore() {
     if (signal?.aborted) stop();
     else signal?.addEventListener('abort', stop);
     const call: Call = { url, query: typeof body === 'string' ? JSON.parse(body).query : undefined, signal, answer: data => step(() => { call.answered = true; resolve({ ok: true, status: 200, json: async () => data }); }),
-      lose: () => step(() => { call.answered = true; reject(new TypeError('Failed to fetch')); }) };
+      lose: () => step(() => { call.answered = true; reject(new TypeError('Failed to fetch')); }),
+      // The status arrives and the body never ends: reading it stays open until the signal aborts, then rejects, as a browser's does.
+      stall: status => step(() => resolve({ ok: status < 300, status, json: () => new Promise((_, cut) => signal?.addEventListener('abort', () => cut(signal?.reason))) })) };
     calls.push(call);
   }));
   page = document.createElement('div');
@@ -194,7 +196,7 @@ it('the notes read ends with its customer, its session, a reload and the sheet',
 
 const row: CustomerRow = { id: 'c1', firstName: 'Ann', lastName: 'Lee', email: 'ann@example.com', phone: null,
   billingAddress: [], groups: [], createdAt: '2026-12-01T00:00:00Z' };
-const showSheet = (open: boolean) => step(() => root!.render(createElement(CustomerSheet, { session: storeA, row, open, onClose() {}, onSaved() {} })));
+const showSheet = (open: boolean, shownRow: CustomerRow | null = row) => step(() => root!.render(createElement(CustomerSheet, { session: storeA, row: shownRow, open, onClose() {}, onSaved() {} })));
 const sent = (query: string) => calls.filter(call => call.query === query);
 
 it('closing the sheet ends its reads but not the note being saved', async () => {
@@ -356,4 +358,122 @@ it('the hook: a reload after a failed read is reading again, then gives what the
   await calls[2].lose();
   expect(shown.read).toBe('failed');
   expect(shown.notes).toEqual([]);
+});
+
+it('a note the store never answers ends after 20 seconds as maybe saved, keeps the text and gives Add note back (#1513)', async () => {
+  startSilentStore();
+  await showSheet(true);
+  const first = await sendNote('Oat milk');
+  await step(() => {}, 19_999);
+  expect(page.textContent).not.toContain(UNKNOWN);
+  expect(first.signal?.aborted).toBe(false);
+  await step(() => pressAdd());
+  expect(sent(ADD_CUSTOMER_NOTE_MUTATION)).toHaveLength(1);
+  await step(() => {}, 1);
+  expect(page.textContent).toContain(UNKNOWN);
+  expect(typedNote).toBe('Oat milk');
+  expect(first.signal?.aborted).toBe(true);
+  expect(sent(ADD_CUSTOMER_NOTE_MUTATION)).toHaveLength(1);
+  await step(() => pressAdd());
+  expect(sent(ADD_CUSTOMER_NOTE_MUTATION)).toHaveLength(2);
+  expect(sent(ADD_CUSTOMER_NOTE_MUTATION)[1].signal?.aborted).toBe(false);
+});
+
+it('a 200 whose body never ends is maybe saved after the same 20 seconds (#1513)', async () => {
+  startSilentStore();
+  await showSheet(true);
+  const save = await sendNote('Oat milk');
+  await step(() => {}, 5_000);
+  await save.stall(200);
+  await step(() => {}, 14_999);
+  expect(page.textContent).not.toContain(UNKNOWN);
+  await step(() => {}, 1);
+  expect(page.textContent).toContain(UNKNOWN);
+  expect(typedNote).toBe('Oat milk');
+});
+
+it('a 401 whose body never ends is failed after the limit, since the status says the note was refused (#1513)', async () => {
+  startSilentStore();
+  let result: unknown;
+  void addCustomerNote(context, 'c1', 'Oat milk').then(answer => { result = answer; });
+  await calls[0].stall(401);
+  await step(() => {}, 19_999);
+  expect(result).toBeUndefined();
+  await step(() => {}, 1);
+  expect(result).toEqual({ error: 'failed' });
+});
+
+it('an answer in time, whatever it is, leaves no timer behind (#1513)', async () => {
+  startSilentStore();
+  const answers: [(call: Call) => Promise<void>, unknown][] = [
+    [call => call.answer(savedAnswer), { ok: true }],
+    [call => call.answer(failedAnswer), { error: 'failed' }],
+    [call => call.stall(403), { error: 'forbidden' }],
+    [call => call.lose(), { error: 'unknown' }],
+  ];
+  for (const [index, [end, expected]] of answers.entries()) {
+    const result = addCustomerNote(context, 'c1', 'Oat milk');
+    expect(vi.getTimerCount()).toBe(1);
+    await end(calls[index]);
+    expect(await result).toEqual(expected);
+    expect(vi.getTimerCount()).toBe(0);
+    expect(calls[index].signal?.aborted).toBe(false);
+  }
+});
+
+it('a saved note ends only its own doubt: another lost note refused later may still be saved (#1513)', async () => {
+  await openSheetAndLoseNote();
+  await (await sendNote('Soy milk')).answer(savedAnswer);
+  await (await sendNote('Oat milk')).answer(failedAnswer);
+  expect(page.textContent).toContain(UNKNOWN);
+  expect(page.textContent).not.toContain(FAILED);
+});
+
+it('two lost notes are both in doubt when each is typed again and refused (#1513)', async () => {
+  await openSheetAndLoseNote();
+  await (await sendNote('Soy milk')).lose();
+  for (const text of ['Oat milk', 'Soy milk']) {
+    await (await sendNote(text)).answer(failedAnswer);
+    expect(page.textContent).toContain(UNKNOWN);
+    expect(page.textContent).not.toContain(FAILED);
+  }
+});
+
+it('a note lost with a space at its end is in doubt when typed again without it (#1513)', async () => {
+  startSilentStore();
+  await showSheet(true);
+  await (await sendNote('Oat milk ')).lose();
+  await (await sendNote('Oat milk')).answer(failedAnswer);
+  expect(page.textContent).toContain(UNKNOWN);
+  expect(page.textContent).not.toContain(FAILED);
+});
+
+it('a lost note saved on a second try typed with a space at its end is no longer in doubt (#1513)', async () => {
+  await openSheetAndLoseNote();
+  await (await sendNote('Oat milk ')).answer(savedAnswer);
+  await (await sendNote('Oat milk')).answer(failedAnswer);
+  expect(page.textContent).toContain(FAILED);
+  expect(page.textContent).not.toContain(UNKNOWN);
+});
+
+it('an answer lost after the sheet was closed and opened again leaves no doubt in the new sheet (#1513)', async () => {
+  startSilentStore();
+  await showSheet(true);
+  const late = await sendNote('Oat milk');
+  await showSheet(false);
+  await showSheet(true);
+  await late.lose();
+  expect(page.textContent).not.toContain(UNKNOWN);
+  await (await sendNote('Oat milk')).answer(failedAnswer);
+  expect(page.textContent).toContain(FAILED);
+  expect(page.textContent).not.toContain(UNKNOWN);
+});
+
+it('the sheet for a new customer reads no notes and says nothing about them (#1513)', async () => {
+  startSilentStore();
+  await showSheet(true, null);
+  expect(page.textContent).toContain('New customer');
+  expect(sent(CUSTOMER_NOTES_QUERY)).toHaveLength(0);
+  expect(page.textContent).not.toContain(READING);
+  expect(page.textContent).not.toContain(UNREAD);
 });
