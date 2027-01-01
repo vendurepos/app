@@ -93,6 +93,7 @@ describe('plugin harness, custom fields and GET /tally/v1/info', () => {
       productEdit: { v: 1 }, parkedTakeover: { v: 1 }, parkedDiscard: { v: 1 }, terminalFind: { v: 1 }, registerApprovalCounted: { v: 1 }, droppedCommands: { v: 1, maxCommands: 50, maxBytes: 65536, maxRowBytes: 1048576 },
       refundRelease: { v: 2 },
       refundItemsLeft: { v: 1 },
+      tillClockAtSale: { v: 1 },
       taxExempt: true, taxExemptReason: 'required', taxExemptCoupons: false, coupons: true,
       permissions: expect.arrayContaining(['SuperAdmin', 'TallyPosSell']),
       cashierCheck: { v: 2 }, moneyUnits: 'store', storeTime: expect.stringMatching(/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z$/),
