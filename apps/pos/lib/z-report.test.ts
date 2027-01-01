@@ -1,3 +1,5 @@
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { formatClosureDate, TAX_ROUNDING_MIXED_NOTE, type Closure } from '@tallyui/pos';
 import { expect, it } from 'vitest';
 import { englishT } from './__fixtures__/app-t-en';
@@ -87,7 +89,8 @@ it('reads the closure words TallyUI prints from the catalogue', () => {
     late_card_confirmed: 'Confirmed', late_card_not_taken: 'Not taken', late_card_hold_open: 'Not taken, hold still open',
     outside_session_cash: 'Cash taken outside a session', outside_session_payment: 'Payment taken outside a session',
     outside_session_counted: 'Counted in this session', outside_session_not_counted: 'Not counted in this session',
-    outside_session_discarded: 'The sale was discarded',
+    outside_session_discarded: 'The sale was discarded', outside_session_in_sales: 'In the sales total',
+    discarded_cash_given_back: 'Cash given back', discarded_cash_kept: 'Cash kept in the drawer',
   });
   const keyT = ((key: string) => key) as AppT;
   expect(closureWords(keyT)).toEqual({
@@ -105,6 +108,9 @@ it('reads the closure words TallyUI prints from the catalogue', () => {
     outside_session_counted: 'vendurepos.closure_words.outside_session_counted',
     outside_session_not_counted: 'vendurepos.closure_words.outside_session_not_counted',
     outside_session_discarded: 'vendurepos.closure_words.outside_session_discarded',
+    outside_session_in_sales: 'vendurepos.closure_words.outside_session_in_sales',
+    discarded_cash_given_back: 'vendurepos.closure_words.discarded_cash_given_back',
+    discarded_cash_kept: 'vendurepos.closure_words.discarded_cash_kept',
   });
   const words = { ...closure, breakdowns: { ...closure.breakdowns, movements: [
     { ...(closure.breakdowns.movements as Record<string, unknown>[])[0], type: 'paid_in', reason: 'Change' },
@@ -342,4 +348,42 @@ it('outside session z2: prints an amount in its own currency as the document giv
 
 it('outside session z3: prints nothing more when there is no such payment', () => {
   expect(addedLines({ taken_outside_session: [] }, discardedNote, withDiscard)).toEqual([]);
+});
+
+it('outside session z4: says that an uncounted payment is in the sales total', () => {
+  expect(addedLines({ taken_outside_session: [{ ...cashOutside, counted: false, in_sales: true }] }, discardedNote, withDiscard)).toEqual([
+    'Cash taken outside a session sale-9: Cash €9.52, Sep 30, 2026, 08:00', '  Not counted in this session; In the sales total',
+  ]);
+});
+
+// #1492: a discarded parked sale that held cash of an earlier session.
+const discardedCash = { draft_id: 'draft-2', by_method: { cash: 500 }, approved_by: 'manager-1', approved_by_name: 'Mia', discarded_at: '2026-09-30T10:00:00.000Z' };
+const discardedLines = (entry: object) => addedLines({ discarded_parked_sales: [{ ...discardedCash, ...entry }] }, 'Perpetual refunds €0.00');
+
+it('discarded cash d1: names the cash given back', () => {
+  expect(discardedLines({ cash_given_back_minor: 500 })).toEqual([
+    'Discarded parked sale draft-2: €5.00, approved by Mia, Sep 30, 2026, 10:00', '  Cash given back €5.00',
+  ]);
+});
+
+it('discarded cash d2: names the cash kept in the drawer', () => {
+  expect(discardedLines({ cash_kept_minor: 500 })).toEqual([
+    'Discarded parked sale draft-2: €5.00, approved by Mia, Sep 30, 2026, 10:00', '  Cash kept in the drawer €5.00',
+  ]);
+});
+
+it('discarded cash d3: prints the cash in its own currency as the document gives it', () => {
+  expect(discardedLines({ cash_given_back_minor: 500, currency: 'USD' })).toEqual([
+    'Discarded parked sale draft-2: 5.00 USD, approved by Mia, Sep 30, 2026, 10:00', '  Cash given back 5.00 USD',
+  ]);
+});
+
+it("passes every word that TallyUI's closure document reads", () => {
+  // Words of sections this report does not print.
+  const notPrinted = ['cash_rounding', 'held_cash_not_in_sales', 'held_out_sale', 'refund_tax_unassigned', 'terminal_refunds_owed', 'tender_correction_sale'];
+  const source = readFileSync(resolve(__dirname, '../node_modules/@tallyui/pos/src/register/closure-document.ts'), 'utf8');
+  const words = [...new Set([...source.matchAll(/\bi18n\.(\w+)/g)].map(([, word]) => word))];
+  expect(words.length).toBeGreaterThan(15);
+  const known = [...Object.keys(closureWords(englishT)), ...notPrinted];
+  expect(words.filter((word) => !known.includes(word))).toEqual([]);
 });

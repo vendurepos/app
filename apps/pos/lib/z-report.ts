@@ -14,6 +14,8 @@ export const closureWords = (t: AppT) => ({
   void: t('vendurepos.closure_words.void'),
   discarded_parked_sale: t('vendurepos.closure_words.discarded_parked_sale'),
   discarded_unreadable: t('vendurepos.closure_words.discarded_unreadable'),
+  discarded_cash_given_back: t('vendurepos.closure_words.discarded_cash_given_back'),
+  discarded_cash_kept: t('vendurepos.closure_words.discarded_cash_kept'),
   late_refund: t('vendurepos.closure_words.late_refund'),
   late_refund_paid_before: t('vendurepos.closure_words.late_refund_paid_before'),
   late_refund_no_cash: t('vendurepos.closure_words.late_refund_no_cash'),
@@ -26,6 +28,7 @@ export const closureWords = (t: AppT) => ({
   outside_session_payment: t('vendurepos.closure_words.outside_session_payment'),
   outside_session_counted: t('vendurepos.closure_words.outside_session_counted'),
   outside_session_not_counted: t('vendurepos.closure_words.outside_session_not_counted'),
+  outside_session_in_sales: t('vendurepos.closure_words.outside_session_in_sales'),
   outside_session_discarded: t('vendurepos.closure_words.outside_session_discarded'),
 });
 
