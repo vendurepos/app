@@ -680,6 +680,7 @@ export const APP_EN = {
   'vendurepos.order_detail.not_synced': "This sale hasn't reached the store yet. You can open it here once it has synced.",
   'vendurepos.order_detail.gone': "This order isn't in the store any more.",
   'vendurepos.order_detail.failed': "Can't load this order.",
+  'vendurepos.order_detail.refund_unchecked': "This order couldn't be read again after a refund, so Refund is off. Check the connection, then press Try again.",
   'vendurepos.order_detail.guest': 'Guest',
   'vendurepos.order_detail.today': 'Today',
   'vendurepos.order_detail.yesterday': 'Yesterday',

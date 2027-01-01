@@ -202,5 +202,6 @@ export function useOrderDetail(session: Session, orderId: string | null, t: AppT
     return () => unmount.abort();
   }, [session, orderId, attempt, stableT, refundItemsLeft, changed]);
   const stale = order !== null && (open > 0 || readWith.refundItemsLeft !== refundItemsLeft || readWith.attempt !== attempt || readWith.changed !== changed);
-  return { order, stale, notice, loading, revision: attempt, reload: () => setAttempt(value => value + 1) };
+  const unchecked = order !== null && notice?.retry && readWith.changed !== changed;
+  return { order, stale, notice: unchecked ? { text: t('vendurepos.order_detail.refund_unchecked'), retry: true } : notice, loading, revision: attempt, reload: () => setAttempt(value => value + 1) };
 }
