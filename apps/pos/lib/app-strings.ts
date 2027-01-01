@@ -350,6 +350,7 @@ export const APP_EN = {
   'vendurepos.reopen.discard_pay_back_hint': 'This sale was paid. Choose Checkout to discard it and pay the customer back.',
   'vendurepos.reopen.open_sale_parked': '{refusal} The sale is waiting in Parked.',
   'vendurepos.reopen.discarded': "This sale was parked and then discarded with a manager's approval, so it can't be reopened.",
+  'vendurepos.reopen.returned_line': "This sale holds a returned item, so it can't be reopened here.",
   'vendurepos.orders.scope': 'Orders scope',
   'vendurepos.orders.scope_store': 'All orders',
   'vendurepos.orders.scope_till': 'This till',

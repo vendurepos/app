@@ -37,6 +37,7 @@ export function reopenRefusedText(error: unknown, t: AppT): string {
   if (error.reason === 'not_found') return t('vendurepos.reopen.not_found');
   if (error.reason === 'store_order' || error.reason === 'not_rejected' || error.reason === 'code_not_reopenable') return t('vendurepos.reopen.changed');
   if (error.reason === 'discarded_draft') return t('vendurepos.reopen.discarded');
+  if (error.reason === 'returned_line') return t('vendurepos.reopen.returned_line');
   // A reason TallyUI adds later fails typecheck here until it has its own text.
   error.reason satisfies never;
   return t('vendurepos.reopen.failed');
