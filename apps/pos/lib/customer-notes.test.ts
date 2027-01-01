@@ -15,14 +15,15 @@ import type { CustomerRow } from './customer-list';
 import { CustomerSheet } from './customer-sheet';
 import type { Session } from './session';
 
-// The customer sheet's parts, for the last test: what the note box and its button were last given.
+// The customer sheet's parts, for the last two tests: what the note box and its button were last given. A disabled button does nothing.
 let typeNote: (text: string) => void;
+let typedNote: string;
 let pressAdd: () => void;
 vi.mock('react-native', () => ({
   ScrollView: ({ children }: { children: ReactNode }) => children,
   Pressable: ({ children }: { children: ReactNode }) => children,
-  TextInput: (props: { testID: string; onChangeText(text: string): void }) => {
-    if (props.testID === 'customer-sheet-note-input') typeNote = props.onChangeText;
+  TextInput: (props: { testID: string; value: string; onChangeText(text: string): void }) => {
+    if (props.testID === 'customer-sheet-note-input') { typeNote = props.onChangeText; typedNote = props.value; }
     return null;
   },
 }));
@@ -31,8 +32,8 @@ vi.mock('@tallyui/components', () => {
   return {
     Dialog: ({ open, children }: { open: boolean; children: ReactNode }) => open ? children : null,
     DialogContent: Box, DialogHeader: Box, DialogTitle: Box, HStack: Box, VStack: Box, Text: Box,
-    Button: (props: { testID: string; onPress(): void }) => {
-      if (props.testID === 'customer-sheet-note-add') pressAdd = props.onPress;
+    Button: (props: { testID: string; disabled?: boolean; onPress(): void }) => {
+      if (props.testID === 'customer-sheet-note-add') pressAdd = props.disabled ? () => {} : props.onPress;
       return null;
     },
     CustomerForm: () => null, CustomerOrderHistory: () => null, useT: () => englishT,
@@ -89,29 +90,61 @@ it('addCustomerNote refuses a blank note without a request', async () => {
   expect(fetch).not.toHaveBeenCalled();
 });
 
-it('addCustomerNote maps FORBIDDEN and HTTP 403 to forbidden, and anything else to failed', async () => {
-  vi.stubGlobal('fetch', vi.fn()
-    .mockResolvedValueOnce(Response.json({ errors: [{ message: 'You are not currently authorized', extensions: { code: 'FORBIDDEN' } }], data: null }))
-    .mockResolvedValueOnce(Response.json({}, { status: 403 }))
-    .mockResolvedValueOnce(Response.json({ errors: [{ message: 'No Customer with the id "9"', extensions: { code: 'ENTITY_NOT_FOUND' } }], data: null }))
-    .mockResolvedValueOnce(new Response('Internal Server Error', { status: 500 }))
-    .mockRejectedValueOnce(new TypeError('Failed to fetch')));
-  expect(await addCustomerNote(context, 'c1', 'Oat milk')).toEqual({ error: 'forbidden' });
-  expect(await addCustomerNote(context, 'c1', 'Oat milk')).toEqual({ error: 'forbidden' });
-  expect(await addCustomerNote(context, '9', 'Oat milk')).toEqual({ error: 'failed' });
-  expect(await addCustomerNote(context, 'c1', 'Oat milk')).toEqual({ error: 'failed' });
-  expect(await addCustomerNote(context, 'c1', 'Oat milk')).toEqual({ error: 'failed' });
+/** What addCustomerNote returns for one answer from the store; whatever the answer, the note is sent once. */
+async function resultFor(answer: Response | Error) {
+  const fetch = vi.fn(async () => { if (answer instanceof Error) throw answer; return answer; });
+  vi.stubGlobal('fetch', fetch);
+  const result = await addCustomerNote(context, 'c1', 'Oat milk');
+  expect(fetch).toHaveBeenCalledOnce();
+  return result;
+}
+
+it('addCustomerNote maps a FORBIDDEN GraphQL error and HTTP 403 to forbidden', async () => {
+  const forbidden = { errors: [{ message: 'You are not currently authorized', extensions: { code: 'FORBIDDEN' } }], data: null };
+  expect(await resultFor(Response.json(forbidden))).toEqual({ error: 'forbidden' });
+  expect(await resultFor(Response.json({}, { status: 403 }))).toEqual({ error: 'forbidden' });
 });
 
-it('customerNoteErrorText words each code in the same English as before', () => {
+it('addCustomerNote maps any other 4xx to failed, with or without a readable body', async () => {
+  expect(await resultFor(new Response('Unauthorized', { status: 401 }))).toEqual({ error: 'failed' });
+  expect(await resultFor(Response.json({ message: 'Bad request' }, { status: 400 }))).toEqual({ error: 'failed' });
+});
+
+it('addCustomerNote maps any other GraphQL error to failed, whatever the status', async () => {
+  const notFound = { errors: [{ message: 'No Customer with the id "9"', extensions: { code: 'ENTITY_NOT_FOUND' } }], data: null };
+  expect(await resultFor(Response.json(notFound))).toEqual({ error: 'failed' });
+  expect(await resultFor(Response.json(notFound, { status: 500 }))).toEqual({ error: 'failed' });
+});
+
+it('addCustomerNote answers ok when the store saved the note, even beside a GraphQL error', async () => {
+  const savedWithError = { errors: [{ message: 'Internal server error', extensions: { code: 'INTERNAL_SERVER_ERROR' } }], data: { addNoteToCustomer: { id: 'c1' } } };
+  expect(await resultFor(Response.json(savedWithError))).toEqual({ ok: true });
+});
+
+it('addCustomerNote maps no clear answer to unknown: a 5xx without a GraphQL error, an unreadable 200, a 200 without data, a lost request', async () => {
+  expect(await resultFor(new Response('Internal Server Error', { status: 500 }))).toEqual({ error: 'unknown' });
+  expect(await resultFor(new Response('<html><body>Bad Gateway</body></html>', { status: 502, headers: { 'Content-Type': 'text/html' } }))).toEqual({ error: 'unknown' });
+  expect(await resultFor(new Response('not JSON', { status: 200 }))).toEqual({ error: 'unknown' });
+  expect(await resultFor(Response.json({ data: null }))).toEqual({ error: 'unknown' });
+  expect(await resultFor(new TypeError('Failed to fetch'))).toEqual({ error: 'unknown' });
+});
+
+it('addCustomerNote maps a 408, and a 500 that carries the note without an error, to unknown (#1508)', async () => {
+  expect(await resultFor(new Response('Request Timeout', { status: 408 }))).toEqual({ error: 'unknown' });
+  expect(await resultFor(Response.json({ data: { addNoteToCustomer: { id: 'c1' } } }, { status: 500 }))).toEqual({ error: 'unknown' });
+});
+
+it('customerNoteErrorText words each code in full', () => {
   expect(customerNoteErrorText('forbidden', englishT)).toBe("This till's role can't add notes to the store's customers. Ask the store's admin to add the Update customer permission.");
   expect(customerNoteErrorText('failed', englishT)).toBe("The store didn't save this note. Try again.");
+  expect(customerNoteErrorText('unknown', englishT)).toBe("The store didn't answer, so this note may already be saved. Close this customer and open it again to check before you add the note again.");
 });
 
 // app#1476: the hook rendered for real, against a store that answers only when told to.
-type Call = { url: string; query?: string; signal?: AbortSignal | null; answered?: true; answer(body: unknown): Promise<void> };
+type Call = { url: string; query?: string; signal?: AbortSignal | null; answered?: true; answer(body: unknown): Promise<void>; lose(): Promise<void> };
 let calls: Call[];
 let root: { render(node: unknown): void; unmount(): void } | undefined;
+let page: HTMLElement;
 const step = (run: () => void, ms = 0) => act(async () => { run(); await vi.advanceTimersByTimeAsync(ms); });
 const leave = () => step(() => root!.unmount());
 /** The requests to that store that are neither answered nor ended. */
@@ -124,10 +157,12 @@ function startSilentStore() {
     const stop = () => reject(signal?.reason);
     if (signal?.aborted) stop();
     else signal?.addEventListener('abort', stop);
-    const call: Call = { url, query: typeof body === 'string' ? JSON.parse(body).query : undefined, signal, answer: data => step(() => { call.answered = true; resolve({ ok: true, status: 200, json: async () => data }); }) };
+    const call: Call = { url, query: typeof body === 'string' ? JSON.parse(body).query : undefined, signal, answer: data => step(() => { call.answered = true; resolve({ ok: true, status: 200, json: async () => data }); }),
+      lose: () => step(() => { call.answered = true; reject(new TypeError('Failed to fetch')); }) };
     calls.push(call);
   }));
-  root = createRoot(document.createElement('div'));
+  page = document.createElement('div');
+  root = createRoot(page);
 }
 afterEach(() => { if (root) act(() => root!.unmount()); root = undefined; vi.useRealTimers(); });
 const storeA = { url: 'https://a.test', token: 'a' } as Session, storeB = { url: 'https://b.test', token: 'b' } as Session;
@@ -141,9 +176,12 @@ it('the notes read ends with its customer, its session, a reload and the sheet',
   expect(stillOpen(storeA)).toHaveLength(1);
   await show(storeA, 'c2');
   expect(calls.map(call => call.signal?.aborted)).toEqual([true, false]);
+  expect(shown.read).toBe('reading');
   await step(() => shown.reload());
   expect(calls.map(call => call.signal?.aborted)).toEqual([true, true, false]);
+  expect(shown.read).toBe('reading');
   await show(storeB, 'c2');
+  expect(shown.read).toBe('reading');
   expect(stillOpen(storeA)).toHaveLength(0);
   expect(stillOpen(storeB)).toHaveLength(1);
   await show(storeB, null);
@@ -154,11 +192,13 @@ it('the notes read ends with its customer, its session, a reload and the sheet',
   expect(stillOpen(storeB)).toHaveLength(0);
 });
 
+const row: CustomerRow = { id: 'c1', firstName: 'Ann', lastName: 'Lee', email: 'ann@example.com', phone: null,
+  billingAddress: [], groups: [], createdAt: '2026-12-01T00:00:00Z' };
+const showSheet = (open: boolean) => step(() => root!.render(createElement(CustomerSheet, { session: storeA, row, open, onClose() {}, onSaved() {} })));
+const sent = (query: string) => calls.filter(call => call.query === query);
+
 it('closing the sheet ends its reads but not the note being saved', async () => {
   startSilentStore();
-  const row: CustomerRow = { id: 'c1', firstName: 'Ann', lastName: 'Lee', email: 'ann@example.com', phone: null,
-    billingAddress: [], groups: [], createdAt: '2026-12-01T00:00:00Z' };
-  const showSheet = (open: boolean) => step(() => root!.render(createElement(CustomerSheet, { session: storeA, row, open, onClose() {}, onSaved() {} })));
   await showSheet(true);
   await step(() => typeNote('Oat milk'));
   await step(() => pressAdd());
@@ -172,4 +212,148 @@ it('closing the sheet ends its reads but not the note being saved', async () => 
   await leave();
   expect(saves[0].signal?.aborted ?? false).toBe(false);
   await saves[0].answer({ data: { addNoteToCustomer: { id: 'c1' } } });
+});
+
+it('a note whose answer is lost may be saved: the sheet says so, keeps the text and sends nothing more until Add note is pressed again (#1508)', async () => {
+  startSilentStore();
+  await showSheet(true);
+  await step(() => typeNote('Oat milk'));
+  await step(() => pressAdd());
+  await sent(ADD_CUSTOMER_NOTE_MUTATION)[0].lose();
+  expect(page.textContent).toContain("The store didn't answer, so this note may already be saved. Close this customer and open it again to check before you add the note again.");
+  expect(typedNote).toBe('Oat milk');
+  await step(() => {}, 60_000);
+  expect(sent(ADD_CUSTOMER_NOTE_MUTATION)).toHaveLength(1);
+  expect(sent(CUSTOMER_NOTES_QUERY)).toHaveLength(1);
+  await step(() => pressAdd());
+  expect(sent(ADD_CUSTOMER_NOTE_MUTATION)).toHaveLength(2);
+  expect(page.textContent).not.toContain('may already be saved');
+  // A clear answer does empty the box and read the notes again, so the two checks above can fail.
+  await sent(ADD_CUSTOMER_NOTE_MUTATION)[1].answer({ data: { addNoteToCustomer: { id: 'c1' } } });
+  expect(typedNote).toBe('');
+  expect(page.textContent).not.toContain('may already be saved');
+  expect(sent(CUSTOMER_NOTES_QUERY)).toHaveLength(2);
+});
+
+const UNREAD = "This customer's notes couldn't be read, so there may be notes that aren't shown here. Check the connection. Then close this customer and open it again.";
+const READING = "Reading this customer's notes…";
+const UNKNOWN = "The store didn't answer, so this note may already be saved. Close this customer and open it again to check before you add the note again.";
+const FAILED = "The store didn't save this note. Try again.";
+const FORBIDDEN = "This till's role can't add notes to the store's customers. Ask the store's admin to add the Update customer permission.";
+const notesAnswer = (...texts: string[]) => ({ data: { customer: { id: 'c1', history: { items: texts.map((note, index) => ({ id: `h${index}`, isPublic: false, data: { note } })) } } } });
+const savedAnswer = { data: { addNoteToCustomer: { id: 'c1' } } };
+const failedAnswer = { errors: [{ message: 'Internal server error', extensions: { code: 'INTERNAL_SERVER_ERROR' } }], data: null };
+const forbiddenAnswer = { errors: [{ message: 'You are not currently authorized', extensions: { code: 'FORBIDDEN' } }], data: null };
+/** Types the note, presses Add note and gives back that one request. */
+async function sendNote(text: string): Promise<Call> {
+  const before = sent(ADD_CUSTOMER_NOTE_MUTATION).length;
+  await step(() => typeNote(text));
+  await step(() => pressAdd());
+  expect(sent(ADD_CUSTOMER_NOTE_MUTATION)).toHaveLength(before + 1);
+  return sent(ADD_CUSTOMER_NOTE_MUTATION)[before];
+}
+async function openSheetAndLoseNote() {
+  startSilentStore();
+  await showSheet(true);
+  await (await sendNote('Oat milk')).lose();
+  expect(page.textContent).toContain(UNKNOWN);
+}
+
+it('the sheet says it is reading the notes, and says nothing once the read answers, also with no notes (#1508)', async () => {
+  startSilentStore();
+  await showSheet(true);
+  expect(page.textContent).toContain(READING);
+  expect(page.textContent).not.toContain(UNREAD);
+  await sent(CUSTOMER_NOTES_QUERY)[0].answer(notesAnswer());
+  expect(page.textContent).not.toContain(READING);
+  expect(page.textContent).not.toContain(UNREAD);
+});
+
+it('the sheet says the notes could not be read when the read is lost or refused (#1508)', async () => {
+  startSilentStore();
+  await showSheet(true);
+  await sent(CUSTOMER_NOTES_QUERY)[0].lose();
+  expect(page.textContent).toContain(UNREAD);
+  expect(page.textContent).not.toContain(READING);
+  await showSheet(false);
+  await showSheet(true);
+  expect(page.textContent).not.toContain(UNREAD);
+  await sent(CUSTOMER_NOTES_QUERY)[1].answer(forbiddenAnswer);
+  expect(page.textContent).toContain(UNREAD);
+  expect(page.textContent).not.toContain(READING);
+});
+
+it('after a lost note, opening the customer again reads the notes again and says so when that read is lost too (#1508)', async () => {
+  await openSheetAndLoseNote();
+  await showSheet(false);
+  await showSheet(true);
+  expect(sent(CUSTOMER_NOTES_QUERY)).toHaveLength(2);
+  await sent(CUSTOMER_NOTES_QUERY)[1].lose();
+  expect(page.textContent).toContain(UNREAD);
+});
+
+it('after a lost note, opening the customer again shows the note when the store saved it (#1508)', async () => {
+  await openSheetAndLoseNote();
+  await showSheet(false);
+  await showSheet(true);
+  await sent(CUSTOMER_NOTES_QUERY)[1].answer(notesAnswer('Oat milk'));
+  expect(page.textContent).toContain('Oat milk');
+  expect(page.textContent).not.toContain(UNREAD);
+  expect(page.textContent).not.toContain(READING);
+});
+
+it('a refused second try of a lost note still says the note may be saved (#1508)', async () => {
+  await openSheetAndLoseNote();
+  await step(() => pressAdd());
+  await sent(ADD_CUSTOMER_NOTE_MUTATION)[1].answer(failedAnswer);
+  expect(page.textContent).toContain(UNKNOWN);
+  expect(page.textContent).not.toContain(FAILED);
+  await step(() => pressAdd());
+  expect(page.textContent).not.toContain(UNKNOWN);
+  await sent(ADD_CUSTOMER_NOTE_MUTATION)[2].answer(forbiddenAnswer);
+  expect(page.textContent).toContain(UNKNOWN);
+  expect(page.textContent).not.toContain(FORBIDDEN);
+});
+
+it('after a lost note, another text shows its own error, and the lost text typed again is still in doubt (#1508)', async () => {
+  await openSheetAndLoseNote();
+  await (await sendNote('Soy milk')).answer(failedAnswer);
+  expect(page.textContent).toContain(FAILED);
+  expect(page.textContent).not.toContain(UNKNOWN);
+  await (await sendNote('  Oat milk ')).answer(failedAnswer);
+  expect(page.textContent).toContain(UNKNOWN);
+  expect(page.textContent).not.toContain(FAILED);
+});
+
+it('a saved second try ends the doubt: the same text refused later is not saved (#1508)', async () => {
+  await openSheetAndLoseNote();
+  await (await sendNote('Oat milk')).answer(savedAnswer);
+  await (await sendNote('Oat milk')).answer(failedAnswer);
+  expect(page.textContent).toContain(FAILED);
+  expect(page.textContent).not.toContain(UNKNOWN);
+});
+
+it('closing the sheet ends the doubt: the same text refused after opening again is not saved (#1508)', async () => {
+  await openSheetAndLoseNote();
+  await showSheet(false);
+  await showSheet(true);
+  await (await sendNote('Oat milk')).answer(failedAnswer);
+  expect(page.textContent).toContain(FAILED);
+  expect(page.textContent).not.toContain(UNKNOWN);
+});
+
+it('the hook: a reload after a failed read is reading again, then gives what the new read gives (#1508)', async () => {
+  startSilentStore();
+  await show(storeA, 'c1');
+  await calls[0].lose();
+  expect(shown.read).toBe('failed');
+  await step(() => shown.reload());
+  expect(shown.read).toBe('reading');
+  await calls[1].answer(notesAnswer('Oat milk'));
+  expect(shown.read).toBe('done');
+  expect(shown.notes).toEqual([{ id: 'h0', text: 'Oat milk' }]);
+  await step(() => shown.reload());
+  await calls[2].lose();
+  expect(shown.read).toBe('failed');
+  expect(shown.notes).toEqual([]);
 });

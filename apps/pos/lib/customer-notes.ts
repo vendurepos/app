@@ -12,11 +12,17 @@ export const CUSTOMER_NOTE_OPTIONS = { take: 100, sort: { createdAt: 'DESC' }, f
 export const ADD_CUSTOMER_NOTE_MUTATION = `mutation AddCustomerNote($input: AddNoteToCustomerInput!) {
   addNoteToCustomer(input: $input) { id }
 }`;
-/** Why a note did not save: the till's role lacks the permission, or anything else. Worded at render by customerNoteErrorText (9.3by). */
-export type CustomerNoteFailure = 'forbidden' | 'failed';
+/** Why a note is not known to be saved: the till's role lacks the permission, the store refused it, or ('unknown') no clear answer came, so it may be saved (#1508). Worded at render by customerNoteErrorText (9.3by). */
+export type CustomerNoteFailure = 'forbidden' | 'failed' | 'unknown';
 
 export function customerNoteErrorText(code: CustomerNoteFailure, t: AppT): string {
+  if (code === 'unknown') return t('vendurepos.customer_notes.unknown');
   return code === 'forbidden' ? t('vendurepos.customer_notes.forbidden') : t('vendurepos.customer_notes.failed');
+}
+
+/** What the sheet says above the note box while the notes are being read, and when they couldn't be. */
+export function customerNotesReadText(read: 'reading' | 'failed', t: AppT): string {
+  return read === 'failed' ? t('vendurepos.customer_notes.unread') : t('vendurepos.customer_notes.reading');
 }
 
 export type CustomerNote = { id: string; text: string };
@@ -47,28 +53,31 @@ export async function addCustomerNote(context: SyncContext, customerId: string, 
       body: JSON.stringify({ query: ADD_CUSTOMER_NOTE_MUTATION, variables: { input: { id: customerId, note: trimmed, isPublic: false } } }),
     });
     if (response.status === 403) return { error: 'forbidden' };
-    const body = await response.json();
-    if (body.errors?.some((error: { extensions?: { code?: string } }) => error.extensions?.code === 'FORBIDDEN')) return { error: 'forbidden' };
-    return response.ok && body.data?.addNoteToCustomer ? { ok: true } : { error: 'failed' };
+    const body = await response.json().catch(() => null);
+    if (body?.errors?.some?.((error?: { extensions?: { code?: string } }) => error?.extensions?.code === 'FORBIDDEN')) return { error: 'forbidden' };
+    if (response.ok && body?.data?.addNoteToCustomer) return { ok: true }; // Saved, even beside another error: a second try would save it twice.
+    if (body?.errors?.length || (response.status >= 400 && response.status < 500 && response.status !== 408)) return { error: 'failed' }; // The store answered with an error.
+    return { error: 'unknown' };
   } catch {
-    return { error: 'failed' };
+    return { error: 'unknown' };
   }
 }
 
-/** The customer's notes: [] until the read answers, when customerId is null, and when the read fails or is refused; reload() reads again. */
-export function useCustomerNotes(session: Session, customerId: string | null): { notes: CustomerNote[]; reload(): void } {
+/** The customer's notes: [] until the read answers, when customerId is null, and when the read fails or is refused; `read` tells an empty list from one not read yet or not readable; reload() reads again. */
+export function useCustomerNotes(session: Session, customerId: string | null): { notes: CustomerNote[]; read: 'reading' | 'done' | 'failed'; reload(): void } {
   const [notes, setNotes] = useState<CustomerNote[]>([]);
+  const [read, setRead] = useState<'reading' | 'done' | 'failed'>('reading');
   const [generation, setGeneration] = useState(0);
   useEffect(() => {
-    setNotes([]);
+    setNotes([]); setRead('reading');
     if (customerId === null) return;
     let cancelled = false;
     const controller = new AbortController();
     void listCustomerNotes({ ...sessionContext(session), signal: controller.signal }, customerId).then(found => {
-      if (!cancelled) setNotes(found);
-    }, () => {});
+      if (!cancelled) { setNotes(found); setRead('done'); }
+    }, () => { if (!cancelled) setRead('failed'); });
     return () => { cancelled = true; controller.abort(); };
   }, [session, customerId, generation]);
   const reload = useCallback(() => setGeneration(current => current + 1), []);
-  return { notes, reload };
+  return { notes, read, reload };
 }

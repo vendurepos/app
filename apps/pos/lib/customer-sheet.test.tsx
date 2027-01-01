@@ -43,7 +43,7 @@ vi.mock('./customer-address-remove', async (importOriginal) => ({
   ...await importOriginal<typeof import('./customer-address-remove')>(), useSavedAddresses: vi.fn(),
 }));
 vi.mock('./customer-notes', async (importOriginal) => ({
-  ...await importOriginal<typeof import('./customer-notes')>(), useCustomerNotes: () => ({ notes: [], reload: () => {} }),
+  ...await importOriginal<typeof import('./customer-notes')>(), useCustomerNotes: () => ({ notes: [], read: 'done', reload: () => {} }),
 }));
 vi.mock('./customer-account', async (importOriginal) => ({
   ...await importOriginal<typeof import('./customer-account')>(), useCustomerAccount: () => null,

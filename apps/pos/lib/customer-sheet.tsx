@@ -8,7 +8,7 @@ import { customerGroupsText, type CustomerRow } from './customer-list';
 import { customerAccountText, useCustomerAccount } from './customer-account';
 import { useCustomerFields } from './customer-fields';
 import { addressEditorChange, removableAddresses, removeConfirmText, removeCustomerAddress, savedAddressName, savedAddressRole, useSavedAddresses } from './customer-address-remove';
-import { addCustomerNote, customerNoteErrorText, useCustomerNotes } from './customer-notes';
+import { addCustomerNote, customerNoteErrorText, customerNotesReadText, useCustomerNotes } from './customer-notes';
 import { useCustomerOrders } from './customer-orders';
 import { useDateLocale } from './language-setting';
 import { noteLabel } from './order-notes';
@@ -37,9 +37,10 @@ export function CustomerSheet({ session, row, open, onClose, onSaved, onOpenOrde
   const [saving, setSaving] = useState(false);
   const counter = useRef(0);
   const noteCounter = useRef(0); // Bumped when the sheet closes or reopens, so a late add answer lands nowhere.
+  const unclearNotes = useRef(new Set<string>()); // Notes sent from this open sheet without a clear answer: each may be saved, so a refused second try can't say it isn't (#1508).
   const online = useOnline();
   const groupsText = customerGroupsText(row);
-  const { notes, reload } = useCustomerNotes(session, open && row ? row.id : null);
+  const { notes, read, reload } = useCustomerNotes(session, open && row ? row.id : null);
   const account = useCustomerAccount(session, open && row ? row.id : null);
   const fields = useCustomerFields(session, open && row ? row.id : null, locale);
   const orders = useCustomerOrders(session, open && row ? row.id : null, t);
@@ -68,18 +69,20 @@ export function CustomerSheet({ session, row, open, onClose, onSaved, onOpenOrde
   const [noteError, setNoteError] = useState<string | null>(null);
   const [adding, setAdding] = useState(false);
   useEffect(() => {
-    if (open) { setValues(customerFormValues(row)); setError(null); setSaving(false); setNote(''); setNoteError(null); setAdding(false);
+    if (open) { setValues(customerFormValues(row)); setError(null); setSaving(false); setNote(''); setNoteError(null); setAdding(false); unclearNotes.current.clear();
       setConfirming(null); setRemoving(false); setRemoveError(null); }
     return () => { counter.current += 1; noteCounter.current += 1; removeCounter.current += 1; };
   }, [open, row]);
   const addNote = async () => {
     if (!row) return;
     const request = ++noteCounter.current;
-    setAdding(true);
+    setAdding(true); setNoteError(null);
     try {
       const result = await addCustomerNote(sessionContext(session), row.id, note);
       if (request !== noteCounter.current) return;
-      if ('ok' in result) { setNote(''); reload(); } else setNoteError(customerNoteErrorText(result.error, t));
+      if ('ok' in result) { unclearNotes.current.clear(); setNote(''); reload(); return; }
+      if (result.error === 'unknown') unclearNotes.current.add(note.trim());
+      setNoteError(customerNoteErrorText(unclearNotes.current.has(note.trim()) ? 'unknown' : result.error, t));
     } finally { if (request === noteCounter.current) setAdding(false); }
   };
   const remove = async () => {
@@ -158,6 +161,8 @@ export function CustomerSheet({ session, row, open, onClose, onSaved, onOpenOrde
       </VStack>}
       {row !== null && <VStack testID="customer-sheet-notes" className="gap-1 px-4">
         {notes.map(item => <Text key={item.id} testID={`customer-sheet-note-${item.id}`} className="text-sm">{`${noteLabel(true, t)}: ${item.text}`}</Text>)}
+        {read === 'reading' && <Text testID="customer-sheet-notes-reading" className="text-sm text-muted-foreground">{customerNotesReadText(read, t)}</Text>}
+        {read === 'failed' && <Text testID="customer-sheet-notes-unread" accessibilityRole="alert" className="text-sm text-destructive">{customerNotesReadText(read, t)}</Text>}
         <HStack space="sm" className="items-center">
           <TextInput testID="customer-sheet-note-input" accessibilityLabel={t('vendurepos.customer_sheet.note_label')} placeholder={t('vendurepos.customer_sheet.note_placeholder')} value={note}
             onChangeText={text => { setNote(text); setNoteError(null); }} className="flex-1 rounded-md border border-input px-3 py-2 text-sm" />
