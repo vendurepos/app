@@ -4,7 +4,7 @@ import { getVendureOrder, vendureConnector, vendureRefundable, vendureRefundResu
 import { formatMoney, useMoneyFormat, type MoneyFormat, type OrderRefundEnvelope, type ServerCapabilities } from '@tallyui/core';
 import { mintUuid, releaseRefund, type PosRefund, type PosRefundCollection, type RegisterSession } from '@tallyui/pos';
 import { useRefundEndSheet } from './refund-end-sheet';
-import { beginRefundSend, useRefundSends } from './refund-sends';
+import { beginRefundSend, endRefundHold, useRefundSends, type RefundSendEnding } from './refund-sends';
 import { refundFromOrder } from './refund-versions';
 import { sessionContext, type Session } from './session';
 import { SignInAgain } from './sign-in-again';
@@ -169,13 +169,13 @@ export function RefundSheet({ order, stale = false, session, cashierRef, cashier
     inFlight.current = true;
     setSending(true);
     let endSend: ReturnType<typeof beginRefundSend> | undefined;
-    let changed = false;
+    let ending: RefundSendEnding = 'unchanged', answered = false;
     try {
       const envelope = build();
-      endSend = beginRefundSend(session.url, envelope.payload.orderId, refunds!);
+      endSend = beginRefundSend(session.url, envelope.payload.orderId, envelope.payload.clientRefundId, refunds!);
       const wire = fresh ? await readWithTimeout((signal) => refundWire({ ...sessionContext(session), signal, capabilities }, envelope, units), new AbortController().signal) : undefined;
       // From here an error can come after the request went out, so the order may have changed (#1474).
-      changed = true;
+      ending = 'changed';
       const attempt = await sendTillRefund(refunds!, storeRefundTransport(session, units), envelope, wire, {
         readVersion: async () => (await readCapabilities(session, vendureConnector))?.orderRefund,
         readRefund: async (payload) => {
@@ -186,7 +186,10 @@ export function RefundSheet({ order, stale = false, session, cashierRef, cashier
         },
       }, openSessionId);
       const rejected = attempt.kind === 'answered' && attempt.outcome.kind === 'rejected';
-      changed = rejected || (attempt.kind === 'answered' && attempt.outcome.kind === 'applied');
+      answered = true;
+      // A record that is still pending: the store may have saved the refund, or may still save it (#1482).
+      ending = rejected || (attempt.kind === 'answered' && attempt.outcome.kind === 'applied') ? 'changed'
+        : attempt.kind === 'answered' && attempt.record.status === 'pending' ? 'unknown' : 'unchanged';
       const done = showAttempt(envelope, attempt);
       if (rejected) onReload();
       if (done) onRefunded();
@@ -198,7 +201,7 @@ export function RefundSheet({ order, stale = false, session, cashierRef, cashier
     } finally {
       inFlight.current = false;
       setSending(false);
-      endSend?.(changed);
+      endSend?.(ending, answered);
     }
   }
 
@@ -238,6 +241,7 @@ export function RefundSheet({ order, stale = false, session, cashierRef, cashier
         const text = unread.current ? t('vendurepos.refund_sheet.ended_unread', { amount: money(record.envelope.payload.totalMinor) })
           : t('vendurepos.refund_sheet.ended');
         setMessage({ text, sendAgain: false, signInAgain: false, done: false });
+        endRefundHold(session.url, record.orderId, record.id);
         onReload();
       }
       return result;
