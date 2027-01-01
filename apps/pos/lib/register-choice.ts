@@ -75,8 +75,8 @@ export function pickRefusal(picked: string, bound: string, t: AppT, holdsSession
 }
 
 /** GET /tally/v1/registers with the session's headers; throws on a status other than 200. */
-export async function fetchRegisters(session: Session): Promise<ListedRegister[]> {
-  const response = await fetch(`${session.url}/tally/v1/registers`, { headers: sessionContext(session).headers });
+export async function fetchRegisters(session: Session, signal?: AbortSignal): Promise<ListedRegister[]> {
+  const response = await fetch(`${session.url}/tally/v1/registers`, { headers: sessionContext(session).headers, signal });
   if (!response.ok) throw new Error(`GET /tally/v1/registers answered ${response.status}`);
   return (await response.json()).items;
 }

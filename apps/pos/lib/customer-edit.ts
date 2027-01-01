@@ -7,6 +7,7 @@ import type { CustomerRow } from './customer-list';
 import { narrowToCashier, useCashierPermissions } from './cashier-permissions';
 import { channelPermissions } from './channel-permissions';
 import { sessionContext, type Session } from './session';
+import { readWithTimeout } from './use-sale-settings';
 
 export const CUSTOMER_CREATE_PERMISSION = 'CreateCustomer', CUSTOMER_UPDATE_PERMISSION = 'UpdateCustomer';
 // Vendure gates deleteCustomerAddress on DeleteCustomer, not UpdateCustomer.
@@ -114,10 +115,13 @@ export function addressEditorAllowed(read: Promise<string[]>): Promise<boolean> 
   return read.then(fields => fields.length === 0, () => false);
 }
 const addressFieldReads = new WeakMap<Session, Promise<string[]>>();
-/** Read once per session; a failed read is dropped, so the next sheet asks again. */
+/** Read once per session; a failed read is dropped, so the next sheet asks again. Shared, so only the time limit ends it, never one sheet closing. */
 function sessionAddressFields(session: Session, context: SyncContext): Promise<string[]> {
   let read = addressFieldReads.get(session);
-  if (!read) { addressFieldReads.set(session, read = readAddressCustomFields(context)); read.catch(() => addressFieldReads.delete(session)); }
+  if (!read) {
+    addressFieldReads.set(session, read = readWithTimeout(signal => readAddressCustomFields({ ...context, signal }), new AbortController().signal));
+    read.catch(() => addressFieldReads.delete(session));
+  }
   return read;
 }
 export type CustomerAddressSource = { stored: AddressEditorValue | null; countries?: AddressFieldsProps['countries']; inVendure?: boolean };
@@ -126,12 +130,13 @@ export function useCustomerAddresses(session: Session, open: boolean, customerId
   const [source, setSource] = useState<CustomerAddressSource>({ stored: null });
   useEffect(() => {
     setSource({ stored: null }); if (!open) return;
-    let cancelled = false; const context = sessionContext(session);
+    let cancelled = false; const context = sessionContext(session), controller = new AbortController();
     // Without the countries list the country is a text field.
-    void Promise.all([customerId === null ? {} : readCustomerAddresses(context, customerId), readCountries(context).catch(() => undefined),
+    void Promise.all([customerId === null ? {} : readWithTimeout(signal => readCustomerAddresses({ ...context, signal }, customerId), controller.signal),
+      readWithTimeout(signal => readCountries({ ...context, signal }), controller.signal).catch(() => undefined),
       addressEditorAllowed(sessionAddressFields(session, context))])
       .then(([stored, countries, allowed]) => { if (!cancelled) setSource(allowed ? { stored, countries } : { stored: null, inVendure: true }); }, () => {});
-    return () => { cancelled = true; };
+    return () => { cancelled = true; controller.abort(); };
   }, [session, open, customerId, version]);
   return source;
 }

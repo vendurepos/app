@@ -73,8 +73,9 @@ export function StoreHealthPanel({ session, ready, waiting, productCount, varian
   const [totals, setTotals] = useState<ServerTotals>({ products: null, variants: null, orders: null });
   useEffect(() => {
     let cancelled = false;
-    void readServerTotals(sessionContext(session)).then(result => { if (!cancelled) setTotals(result); });
-    return () => { cancelled = true; };
+    const controller = new AbortController();
+    void readServerTotals({ ...sessionContext(session), signal: controller.signal }).then(result => { if (!cancelled) setTotals(result); });
+    return () => { cancelled = true; controller.abort(); };
   }, [session]);
   const [storageUsed, setStorageUsed] = useState<number | null>(null);
   useEffect(() => {

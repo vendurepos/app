@@ -9,7 +9,7 @@ import type { AppT } from './app-strings';
 import type { CustomerRow } from './customer-list';
 import type { updateVendureCustomer } from '@tallyui/connector-vendure';
 import { ADDRESS_FIELDS_QUERY, addressEditorAllowed, addressEditorValue, addressPatch, readAddressCustomFields,
-  customerAccess, customerFormValues, customerInput, customerPatch, customerSaveError, readCustomerAddresses, saveCustomer, useCustomerAccess } from './customer-edit';
+  customerAccess, customerFormValues, customerInput, customerPatch, customerSaveError, readCustomerAddresses, saveCustomer, useCustomerAccess, useCustomerAddresses } from './customer-edit';
 import type { Session } from './session';
 
 const context = { baseUrl: 'https://store.test', headers: {} } as SyncContext;
@@ -311,7 +311,7 @@ it('round trip: a cleared field goes through the connector as cleared, the rest 
 });
 
 // app#1476: the hook rendered for real, against a store that answers only when told to.
-type Call = { url: string; signal?: AbortSignal | null; answered?: true; answer(body: unknown): Promise<void> };
+type Call = { url: string; query: string; signal?: AbortSignal | null; answered?: true; answer(body: unknown): Promise<void> };
 let calls: Call[];
 let root: { render(node: unknown): void; unmount(): void } | undefined;
 const step = (run: () => void, ms = 0) => act(async () => { run(); await vi.advanceTimersByTimeAsync(ms); });
@@ -323,11 +323,11 @@ function startSilentStore() {
   calls = [];
   vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
-  vi.stubGlobal('fetch', (url: string, { signal }: RequestInit) => new Promise((resolve, reject) => {
+  vi.stubGlobal('fetch', (url: string, { signal, body }: RequestInit) => new Promise((resolve, reject) => {
     const stop = () => reject(signal?.reason);
     if (signal?.aborted) stop();
     else signal?.addEventListener('abort', stop);
-    const call: Call = { url, signal, answer: data => step(() => { call.answered = true; resolve({ ok: true, status: 200, json: async () => data }); }) };
+    const call: Call = { url, query: body ? JSON.parse(body as string).query : '', signal, answer: data => step(() => { call.answered = true; resolve({ ok: true, status: 200, json: async () => data }); }) };
     calls.push(call);
   }));
   root = createRoot(document.createElement('div'));
@@ -359,4 +359,54 @@ it('a slow store keeps its customer buttons: an answer after 11 seconds still co
   expect(access).toEqual({ create: false, update: false, remove: false });
   await calls[0].answer({ permissions: ['CreateCustomer', 'UpdateCustomer'] });
   expect(access).toEqual({ create: true, update: true, remove: false });
+});
+
+// app#1497: the address reads of the customer sheet.
+let addresses: ReturnType<typeof useCustomerAddresses>;
+function Sheet({ session, open, customerId }: { session: Session; open: boolean; customerId: string }) {
+  addresses = useCustomerAddresses(session, open, customerId, 0);
+  return null;
+}
+const sheet = (session: Session, open: boolean, customerId = row.id) => step(() => root!.render(createElement(Sheet, { session, open, customerId })));
+const queryName = (call: Call) => call.query.match(/^\s*query (\w+)/)![1];
+const openQueries = (store: Session) => stillOpen(store).map(queryName).sort();
+const answerQuery = (store: Session, name: string, data: unknown) => stillOpen(store).find(call => queryName(call) === name)!.answer({ data });
+const answerSheet = async (store: Session) => {
+  await answerQuery(store, 'List', { customers: { items: [{ ...raw, addresses: [billingRaw] }], totalItems: 1 } });
+  await answerQuery(store, 'Countries', { countries: { items: [{ code: 'DE', name: 'Germany' }] } });
+};
+const noCustomFields = { globalSettings: { serverConfig: { customFieldConfig: { Address: [] } } } };
+const germany = [{ value: 'DE', label: 'Germany' }];
+
+it('closing the customer sheet ends its own two reads, and the next sheet still gets the shared one', async () => {
+  startSilentStore();
+  const store = { url: 'https://shared.test', token: 's' } as Session;
+  await sheet(store, true);
+  expect(openQueries(store)).toEqual(['AddressCustomFields', 'Countries', 'List']);
+  await sheet(store, false);
+  expect(openQueries(store)).toEqual(['AddressCustomFields']);
+  await sheet(store, true, 'c2');
+  // Five requests in all: the second sheet did not ask for the custom fields again.
+  expect(calls).toHaveLength(5);
+  await answerSheet(store);
+  expect(addresses).toEqual({ stored: null });
+  await answerQuery(store, 'AddressCustomFields', noCustomFields);
+  expect(addresses.countries).toEqual(germany);
+  expect(addresses.stored?.billing?.city).toBe(billingRaw.city);
+});
+
+it('the customer sheet reads, the shared one too, end after 10 seconds, and the next sheet asks again', async () => {
+  startSilentStore();
+  const store = { url: 'https://slow.test', token: 's' } as Session;
+  await sheet(store, true);
+  await wait(9_999);
+  expect(openQueries(store)).toEqual(['AddressCustomFields', 'Countries', 'List']);
+  await wait(1);
+  expect(openQueries(store)).toEqual([]);
+  await sheet(store, false);
+  await sheet(store, true);
+  expect(openQueries(store)).toEqual(['AddressCustomFields', 'Countries', 'List']);
+  await answerSheet(store);
+  await answerQuery(store, 'AddressCustomFields', noCustomFields);
+  expect(addresses.countries).toEqual(germany);
 });

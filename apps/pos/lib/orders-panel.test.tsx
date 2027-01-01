@@ -1,16 +1,17 @@
 // @vitest-environment happy-dom
-import type { OrdersList } from '@tallyui/components';
+import type { OrderFilterBar, OrdersList } from '@tallyui/components';
 import { createOrderBuilder, finalizeOrder, markTakenOverHandled, type PosOrder, type TakenOverSession } from '@tallyui/pos';
 import { act, createElement, type ComponentProps, type ReactNode } from 'react';
 // @ts-expect-error The app has react-dom but not @types/react-dom.
 import { createRoot } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { englishT } from './__fixtures__/app-t-en';
-import { OrdersPanel } from './orders-panel';
+import { ORDER_SEARCH_DEBOUNCE_MS } from './order-list';
+import { OrdersPanel, type OrdersScope } from './orders-panel';
 import type { Session } from './session';
 import { useTakenOverSessions, type TakeOverCollections } from './taken-over';
 
-let list: ComponentProps<typeof OrdersList>;
+let list: ComponentProps<typeof OrdersList>, filterBar: ComponentProps<typeof OrderFilterBar>;
 const connector = vi.hoisted(() => ({ discountsAreTaxedRows: true }));
 vi.mock('react-native', () => {
   const box = ({ testID, children }: { testID?: string; children?: ReactNode }) => createElement('div', { 'data-testid': testID }, children);
@@ -19,9 +20,10 @@ vi.mock('react-native', () => {
 vi.mock('@tallyui/components', () => {
   const box = ({ testID, children }: { testID?: string; children?: ReactNode }) => createElement('div', { 'data-testid': testID }, children);
   return {
-    Button: box, HStack: box, IconButton: box, OrderFilterBar: box, OrderStatusBadge: box, SearchInput: box, Table: box, TableBody: box,
+    Button: box, HStack: box, IconButton: box, OrderStatusBadge: box, SearchInput: box, Table: box, TableBody: box,
     TableCell: box, TableHead: box, TableHeader: box, TableRow: box, Text: box, ToggleGroup: box, ToggleGroupItem: box, VStack: box,
     OrdersList: (props: typeof list) => { list = props; return null; },
+    OrderFilterBar: (props: typeof filterBar) => { filterBar = props; return null; },
     useT: () => englishT,
   };
 });
@@ -51,10 +53,10 @@ function refusedSale(): PosOrder {
   return { ...finalizeOrder(builder.getSnapshot(), { registerId: 'till-1', cashierRef: 'cashier' }),
     syncStatus: 'rejected', error: { code: 'invalid_payload', message: 'Refused' } };
 }
-async function render(orders: PosOrder[], entries: TakenOverSession[]) {
+async function render(orders: PosOrder[], entries: TakenOverSession[], scope: OrdersScope = 'till') {
   vi.mocked(useTakenOverSessions).mockReturnValue(entries);
   await act(async () => root.render(createElement(OrdersPanel, {
-    session, timezone: 'device', scope: 'till', onScopeChange: vi.fn(), registerId: 'drawer-1', cashier: 'cashier', onOpen: vi.fn(),
+    session, timezone: 'device', scope, onScopeChange: vi.fn(), registerId: 'drawer-1', cashier: 'cashier', onOpen: vi.fn(),
     till: { orders, onRetry: async () => 0, stuck: undefined, takeOver },
   })));
 }
@@ -68,6 +70,7 @@ beforeEach(() => {
 });
 afterEach(async () => {
   await act(async () => root.unmount());
+  vi.useRealTimers();
   vi.unstubAllGlobals();
 });
 
@@ -89,4 +92,27 @@ it('P2 the list gets the entries and marks one through TallyUI, and a failed mar
   const failed = new Error('storage');
   vi.mocked(markTakenOverHandled).mockRejectedValueOnce(failed);
   await expect(list.onTakenOverHandled!(entry)).rejects.toBe(failed);
+});
+
+it('a customer search ends at the next search, after 10 seconds and when the panel closes', async () => {
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+  const signals: AbortSignal[] = [];
+  vi.stubGlobal('fetch', (_url: string, init: RequestInit) => { signals.push(init.signal!); return new Promise(() => {}); });
+  const ended = () => signals.map(signal => signal.aborted);
+  const wait = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms); });
+  await render([], [], 'store');
+  filterBar.onCustomerSearch!('an');
+  await wait(ORDER_SEARCH_DEBOUNCE_MS);
+  expect(ended()).toEqual([false]);
+  filterBar.onCustomerSearch!('ann');
+  expect(ended()).toEqual([true]);
+  await wait(ORDER_SEARCH_DEBOUNCE_MS);
+  expect(ended()).toEqual([true, false]);
+  await wait(10_000);
+  expect(ended()).toEqual([true, true]);
+  filterBar.onCustomerSearch!('anna');
+  await wait(ORDER_SEARCH_DEBOUNCE_MS);
+  expect(ended()).toEqual([true, true, false]);
+  await act(async () => root.unmount());
+  expect(ended()).toEqual([true, true, true]);
 });

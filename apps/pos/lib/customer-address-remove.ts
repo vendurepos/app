@@ -3,6 +3,7 @@ import type { AddressEditorValue } from '@tallyui/components';
 import type { SyncContext } from '@tallyui/core';
 import type { AppT } from './app-strings';
 import { sessionContext, type Session } from './session';
+import { readWithTimeout } from './use-sale-settings';
 
 export type SavedAddress = { id: string; street: string; city: string; billing: boolean; shipping: boolean };
 export const SAVED_ADDRESSES_QUERY = 'query CustomerAddressIds($id: ID!) { customer(id: $id) { addresses { id streetLine1 city defaultBillingAddress defaultShippingAddress } } }';
@@ -96,8 +97,10 @@ export function useSavedAddresses(session: Session, customerId: string | null, v
     setSaved(null);
     if (customerId === null) return;
     let cancelled = false;
-    readSavedAddresses(sessionContext(session), customerId).then(found => { if (!cancelled) setSaved(found); }, () => {});
-    return () => { cancelled = true; };
+    const controller = new AbortController();
+    readWithTimeout(signal => readSavedAddresses({ ...sessionContext(session), signal }, customerId), controller.signal)
+      .then(found => { if (!cancelled) setSaved(found); }, () => {});
+    return () => { cancelled = true; controller.abort(); };
   }, [session, customerId, version]);
   return saved;
 }
