@@ -448,6 +448,14 @@ it('a note lost with a space at its end is in doubt when typed again without it 
   expect(page.textContent).not.toContain(FAILED);
 });
 
+it('a lost note saved on a second try typed with a space at its end is no longer in doubt (#1513)', async () => {
+  await openSheetAndLoseNote();
+  await (await sendNote('Oat milk ')).answer(savedAnswer);
+  await (await sendNote('Oat milk')).answer(failedAnswer);
+  expect(page.textContent).toContain(FAILED);
+  expect(page.textContent).not.toContain(UNKNOWN);
+});
+
 it('an answer lost after the sheet was closed and opened again leaves no doubt in the new sheet (#1513)', async () => {
   startSilentStore();
   await showSheet(true);
