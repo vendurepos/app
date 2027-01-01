@@ -59,7 +59,7 @@ export async function catalogueEditable(context: SyncContext, till: { currency: 
     if (!permissions) return NO_ACCESS;
     const query = 'query CatalogueChannel { activeChannel { id defaultCurrencyCode pricesIncludeTax } }';
     const response = await fetch(`${context.baseUrl}/admin-api`, { method: 'POST',
-      headers: { 'Content-Type': 'application/json', ...context.headers }, body: JSON.stringify({ query }) });
+      headers: { 'Content-Type': 'application/json', ...context.headers }, signal: context.signal, body: JSON.stringify({ query }) });
     if (!response.ok) return NO_ACCESS;
     const body = await response.json();
     if (body.errors?.length) return NO_ACCESS;
@@ -75,9 +75,10 @@ export function useCatalogueEditable(session: Session, currency: string): Catalo
   useEffect(() => {
     setAccess(NO_ACCESS);
     let cancelled = false;
-    catalogueEditable(sessionContext(session), { currency, pricesIncludeTax: session.settings.pricesIncludeTax }, cashier)
+    const controller = new AbortController();
+    catalogueEditable({ ...sessionContext(session), signal: controller.signal }, { currency, pricesIncludeTax: session.settings.pricesIncludeTax }, cashier)
       .then(result => { if (!cancelled) setAccess(result); });
-    return () => { cancelled = true; };
+    return () => { cancelled = true; controller.abort(); };
   }, [session, currency, cashier]);
   return access;
 }
@@ -94,8 +95,9 @@ export function useProductEditAdvertised(session: Session): boolean {
   useEffect(() => {
     setAdvertised(false);
     let cancelled = false;
-    productEditAdvertised(sessionContext(session)).then(result => { if (!cancelled) setAdvertised(result); });
-    return () => { cancelled = true; };
+    const controller = new AbortController();
+    productEditAdvertised({ ...sessionContext(session), signal: controller.signal }).then(result => { if (!cancelled) setAdvertised(result); });
+    return () => { cancelled = true; controller.abort(); };
   }, [session]);
   return advertised;
 }

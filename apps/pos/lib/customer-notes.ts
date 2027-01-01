@@ -63,10 +63,11 @@ export function useCustomerNotes(session: Session, customerId: string | null): {
     setNotes([]);
     if (customerId === null) return;
     let cancelled = false;
-    void listCustomerNotes(sessionContext(session), customerId).then(found => {
+    const controller = new AbortController();
+    void listCustomerNotes({ ...sessionContext(session), signal: controller.signal }, customerId).then(found => {
       if (!cancelled) setNotes(found);
     }, () => {});
-    return () => { cancelled = true; };
+    return () => { cancelled = true; controller.abort(); };
   }, [session, customerId, generation]);
   const reload = useCallback(() => setGeneration(current => current + 1), []);
   return { notes, reload };

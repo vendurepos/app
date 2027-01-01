@@ -64,10 +64,13 @@ export async function readPublicFacets(key: string, context: SyncContext, read =
   stored?: { key: string; store?: KeyValueStore }): Promise<{ id: string; code: string }[]> {
   try {
     const items = await read(context);
+    // A cancelled read keeps nothing: a newer one may have answered already.
+    if (context.signal?.aborted) throw new Error('Cancelled');
     publicFacetCache.set(key, items);
     if (stored) saveStoredFacets(stored.key, items, stored.store);
     return items;
   } catch (error) {
+    if (context.signal?.aborted) throw error;
     const cached = cachedPublicFacets(key);
     if (cached) return cached;
     const saved = stored && loadStoredFacets(stored.key, stored.store);
@@ -129,9 +132,10 @@ export function usePublicFacetIds(session: Session): ReadonlySet<string> | null 
   useEffect(() => {
     setIds(cachedFacetIds(session, shownFacetIds));
     let cancelled = false;
-    readPublicFacets(storedFacetsKey(session), sessionContext(session), undefined, { key: storedFacetsKey(session) })
+    const controller = new AbortController();
+    readPublicFacets(storedFacetsKey(session), { ...sessionContext(session), signal: controller.signal }, undefined, { key: storedFacetsKey(session) })
       .then(items => { if (!cancelled) setIds(shownFacetIds(items)); }, () => {});
-    return () => { cancelled = true; };
+    return () => { cancelled = true; controller.abort(); };
   }, [session]);
   return ids;
 }
@@ -143,9 +147,10 @@ export function useBrandFacetIds(session: Session | null): ReadonlySet<string> |
     setIds(cachedFacetIds(session, brandFacetIds));
     if (!session) return;
     let cancelled = false;
-    readPublicFacets(storedFacetsKey(session), sessionContext(session), undefined, { key: storedFacetsKey(session) })
+    const controller = new AbortController();
+    readPublicFacets(storedFacetsKey(session), { ...sessionContext(session), signal: controller.signal }, undefined, { key: storedFacetsKey(session) })
       .then(items => { if (!cancelled) setIds(brandFacetIds(items)); }, () => {});
-    return () => { cancelled = true; };
+    return () => { cancelled = true; controller.abort(); };
   }, [session]);
   return session ? ids : null;
 }

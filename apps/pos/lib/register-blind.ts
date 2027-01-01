@@ -16,8 +16,9 @@ export function useRegisterBlind(session: Session, cashier: readonly string[] | 
   useEffect(() => {
     setBlind(true);
     let cancelled = false;
-    registerBlind(sessionContext(session), cashier).then(result => { if (!cancelled) setBlind(result); });
-    return () => { cancelled = true; };
+    const controller = new AbortController();
+    registerBlind({ ...sessionContext(session), signal: controller.signal }, cashier).then(result => { if (!cancelled) setBlind(result); });
+    return () => { cancelled = true; controller.abort(); };
   }, [session, cashier]);
   return blind;
 }

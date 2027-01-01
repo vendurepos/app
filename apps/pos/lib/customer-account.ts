@@ -25,8 +25,9 @@ export function useCustomerAccount(session: Session, customerId: string | null):
   useEffect(() => {
     setAccount(null); if (customerId === null) return;
     let cancelled = false;
-    void readCustomerAccount(sessionContext(session), customerId).then(found => { if (!cancelled) setAccount(found); }, () => {});
-    return () => { cancelled = true; };
+    const controller = new AbortController();
+    void readCustomerAccount({ ...sessionContext(session), signal: controller.signal }, customerId).then(found => { if (!cancelled) setAccount(found); }, () => {});
+    return () => { cancelled = true; controller.abort(); };
   }, [session, customerId]);
   return account;
 }

@@ -71,3 +71,50 @@ it('stores nothing after a refused read', async () => {
   expect(collectionsRead).toBeNull();
   expect(defaultStore().getItem(key)).toBeNull();
 });
+
+// app#1476: the hook rendered for real, against a store that answers only when told to.
+type Call = { url: string; signal?: AbortSignal | null; answered?: true; answer(body: unknown): Promise<void> };
+let calls: Call[];
+const step = (run: () => void, ms = 0) => act(async () => { run(); await vi.advanceTimersByTimeAsync(ms); });
+const leave = () => step(() => root.unmount());
+/** The requests to that store that are neither answered nor ended. */
+const stillOpen = (store: { url: string }) => calls.filter(call => call.url.startsWith(store.url) && !call.answered && !call.signal?.aborted);
+/** `deaf`: requests ignore their signal, so an answer can still arrive after the abort. */
+function startSilentStore(deaf = false) {
+  calls = [];
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+  vi.stubGlobal('fetch', (url: string, { signal }: RequestInit) => new Promise((resolve, reject) => {
+    const stop = () => reject(signal?.reason);
+    if (!deaf && signal?.aborted) stop();
+    else if (!deaf) signal?.addEventListener('abort', stop);
+    const call: Call = { url, signal, answer: data => step(() => { call.answered = true; resolve({ ok: true, status: 200, json: async () => data }); }) };
+    calls.push(call);
+  }));
+}
+afterEach(() => { vi.useRealTimers(); });
+const other = { ...session, url: 'https://other.test' };
+function SessionProbe({ session }: { session: Session }) { collectionsRead = useCollections(session); return null; }
+const show = (session: Session) => step(() => root.render(createElement(SessionProbe, { session })));
+
+it('every collections page read ends with its session and on unmount', async () => {
+  startSilentStore();
+  await show(session);
+  expect(stillOpen(session)).toHaveLength(1);
+  // One of two collections answers, so the next page is asked for.
+  await calls[0].answer({ data: { collections: { totalItems: 2, items: items.slice(0, 1) } } });
+  expect(stillOpen(session)).toHaveLength(1);
+  await show(other);
+  expect(stillOpen(session)).toHaveLength(0);
+  expect(stillOpen(other)).toHaveLength(1);
+  await leave();
+  expect(stillOpen(other)).toHaveLength(0);
+});
+
+it('an ended collections read that still answers saves and shows nothing', async () => {
+  startSilentStore(true);
+  await show(session);
+  await show(other);
+  await calls[0].answer({ data: { collections: { totalItems: 2, items } } });
+  expect(collectionsRead).toBeNull();
+  expect(defaultStore().getItem(key)).toBeNull();
+});

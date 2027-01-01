@@ -114,8 +114,9 @@ export function useCustomersReadable(session: Session): boolean {
   useEffect(() => {
     setReadable(false);
     let cancelled = false;
-    customersReadable(sessionContext(session)).then(result => { if (!cancelled) setReadable(result); });
-    return () => { cancelled = true; };
+    const controller = new AbortController();
+    customersReadable({ ...sessionContext(session), signal: controller.signal }).then(result => { if (!cancelled) setReadable(result); });
+    return () => { cancelled = true; controller.abort(); };
   }, [session]);
   return readable;
 }
@@ -125,9 +126,10 @@ export function customerListNotice(error: unknown, t: AppT): OrderHistoryNotice 
   }
   return { text: t('vendurepos.customer_list.failed'), retry: true };
 }
-export async function loadCustomerPage(session: Session, search: string, skip: number, t: AppT, sort = DEFAULT_CUSTOMER_SORT): Promise<{ customers: CustomerRow[]; totalItems: number } | { notice: OrderHistoryNotice }> {
+/** One page, or the notice after READ_TIMEOUT_MS or at `unmount`; never throws. */
+export async function loadCustomerPage(session: Session, search: string, skip: number, t: AppT, sort = DEFAULT_CUSTOMER_SORT, unmount = new AbortController().signal): Promise<{ customers: CustomerRow[]; totalItems: number } | { notice: OrderHistoryNotice }> {
   try {
-    const { items, totalItems } = await listVendureCustomerPage(sessionContext(session), customerListOptions(search, skip, sort));
+    const { items, totalItems } = await readWithTimeout(signal => listVendureCustomerPage({ ...sessionContext(session), signal }, customerListOptions(search, skip, sort)), unmount);
     return { customers: items.map(toCustomerRow), totalItems };
   } catch (error) { return { notice: customerListNotice(error, t) }; }
 }
@@ -141,12 +143,15 @@ export function useCustomerList(session: Session, open: boolean, search: string,
   const [notice, setNotice] = useState<OrderHistoryNotice | null>(null);
   const [loading, setLoading] = useState(false);
   const [attempt, setAttempt] = useState(0);
-  const counter = useRef(0), previous = useRef<unknown[]>([]);
+  const counter = useRef(0), previous = useRef<unknown[]>([]), reading = useRef(new AbortController());
   const request = useCallback((skip: number) => {
     counter.current += 1;
     const id = counter.current;
+    // Only the newest request's answer is wanted, so it ends the one before.
+    reading.current.abort();
+    reading.current = new AbortController();
     setLoading(true);
-    void loadCustomerPage(session, search, skip, stableT, sort).then(result => {
+    void loadCustomerPage(session, search, skip, stableT, sort, reading.current.signal).then(result => {
       if (id !== counter.current) return;
       if ('customers' in result) {
         setCustomers(rows => skip === 0 ? result.customers : [...rows, ...result.customers.filter(customer => !rows.some(row => row.id === customer.id))]);
@@ -166,7 +171,7 @@ export function useCustomerList(session: Session, open: boolean, search: string,
     let timer: ReturnType<typeof setTimeout> | undefined;
     if (debounce) timer = setTimeout(() => request(0), CUSTOMER_SEARCH_DEBOUNCE_MS);
     else request(0);
-    return () => { clearTimeout(timer); counter.current += 1; };
+    return () => { clearTimeout(timer); counter.current += 1; reading.current.abort(); };
   }, [open, session, attempt, sort, search, request]);
   return { customers, totalItems, notice, loading,
     loadMore: () => { if (open && !loading && customers.length < totalItems) request(customers.length); },

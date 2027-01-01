@@ -1,17 +1,23 @@
+// @vitest-environment happy-dom
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
+import { act, createElement } from 'react';
+// @ts-expect-error The app has react-dom but not @types/react-dom.
+import { createRoot } from 'react-dom/client';
 import { afterEach, expect, it, vi } from 'vitest';
 import { ConnectorUnauthorizedError, type SyncContext } from '@tallyui/core';
 import { englishT, SESSION_ENDED_TEXT } from './__fixtures__/app-t-en';
 import type { AppT } from './app-strings';
 import { DEFAULT_CUSTOMER_SORT, nextCustomerSort, customerListNotice, customerListOptions,
-  customerGroupsText, customersReadable, isWalkIn, listVendureCustomerPage, toCustomerRow, WALK_IN_EMAIL, type VendureCustomerListItem } from './customer-list';
+  customerGroupsText, customersReadable, isWalkIn, listVendureCustomerPage, toCustomerRow, useCustomerList, useCustomersReadable, WALK_IN_EMAIL, type VendureCustomerListItem } from './customer-list';
+import type { Session } from './session';
 import { READ_TIMEOUT_MS } from './use-sale-settings';
 
 afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals(); });
 
 it("the till's walk-in email is the plugin's", () => {
-  const constants = readFileSync(fileURLToPath(new URL('../../../packages/vendure-plugin/src/service/constants.ts', import.meta.url).href), 'utf8');
+  const here = import.meta.url; // On its own line: with a DOM, Vite rewrites it inside `new URL(…)` to a web address.
+  const constants = readFileSync(fileURLToPath(new URL('../../../packages/vendure-plugin/src/service/constants.ts', here).href), 'utf8');
   expect(constants).toContain(`WALK_IN_EMAIL = '${WALK_IN_EMAIL}'`);
 });
 
@@ -183,4 +189,138 @@ it('reads its notices from the catalogue', () => {
   expect(customerListNotice(new ConnectorUnauthorizedError('forbidden', 403), keyT)).toEqual({ text: 'vendurepos.customer_list.forbidden', retry: false });
   expect(customerListNotice(new ConnectorUnauthorizedError('unauthorized', 401), keyT)).toEqual({ text: 'vendurepos.catalogue_notice.session_ended', retry: false });
   expect(customerListNotice(new Error('x'), keyT)).toEqual({ text: 'vendurepos.customer_list.failed', retry: true });
+});
+
+// app#1476: the hook rendered for real, against a store that answers only when told to.
+type Call = { url: string; signal?: AbortSignal | null; answered?: true; answer(body: unknown): Promise<void> };
+let calls: Call[];
+let root: { render(node: unknown): void; unmount(): void } | undefined;
+const step = (run: () => void, ms = 0) => act(async () => { run(); await vi.advanceTimersByTimeAsync(ms); });
+const wait = (ms: number) => step(() => {}, ms);
+const leave = () => step(() => root!.unmount());
+/** The requests to that store that are neither answered nor ended. */
+const stillOpen = (store: { url: string }) => calls.filter(call => call.url.startsWith(store.url) && !call.answered && !call.signal?.aborted);
+/** `deaf`: requests ignore their signal, so an answer can still arrive after the abort. */
+function startSilentStore(deaf = false) {
+  calls = [];
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  vi.stubGlobal('fetch', (url: string, { signal }: RequestInit) => new Promise((resolve, reject) => {
+    const stop = () => reject(signal?.reason);
+    if (!deaf && signal?.aborted) stop();
+    else if (!deaf) signal?.addEventListener('abort', stop);
+    const call: Call = { url, signal, answer: data => step(() => { call.answered = true; resolve({ ok: true, status: 200, json: async () => data }); }) };
+    calls.push(call);
+  }));
+  root = createRoot(document.createElement('div'));
+}
+afterEach(() => { if (root) act(() => root!.unmount()); root = undefined; vi.useRealTimers(); });
+const storeA = { url: 'https://a.test', token: 'a' } as Session, storeB = { url: 'https://b.test', token: 'b' } as Session;
+const failed = { text: "Can't load the store's customers.", retry: true };
+let list: ReturnType<typeof useCustomerList>;
+let readable: boolean;
+function ListProbe({ session, search, open }: { session: Session; search: string; open: boolean }) { list = useCustomerList(session, open, search, englishT); return null; }
+function DoorProbe({ session }: { session: Session }) { readable = useCustomersReadable(session); return null; }
+const show = (session: Session, search = '', open = true) => step(() => root!.render(createElement(ListProbe, { session, search, open })));
+const showDoor = (session: Session) => step(() => root!.render(createElement(DoorProbe, { session })));
+const page = (ids: string[], totalItems = ids.length) => ({ data: { customers: { totalItems, items: ids.map(id => ({ ...customer, id })) } } });
+const ids = () => list.customers.map(row => row.id);
+
+it('a first page the store never answers ends in the notice at 10 seconds, and the retry reads again', async () => {
+  startSilentStore();
+  await show(storeA);
+  await wait(9_999);
+  expect(list).toMatchObject({ loading: true, notice: null });
+  await wait(1);
+  expect(list).toMatchObject({ loading: false, notice: failed });
+  expect(stillOpen(storeA)).toHaveLength(0);
+  await step(() => list.reload());
+  expect(calls).toHaveLength(2);
+  await calls[1].answer(page(['c1']));
+  expect(ids()).toEqual(['c1']);
+  expect(list).toMatchObject({ loading: false, notice: null });
+  // A re-read of the first page keeps the rows it has.
+  await step(() => list.reload());
+  await wait(10_000);
+  expect(ids()).toEqual(['c1']);
+  expect(list).toMatchObject({ loading: false, notice: failed });
+});
+
+it('a later page the store never answers ends in the notice at 10 seconds, keeps the rows, and can be read again', async () => {
+  startSilentStore();
+  await show(storeA);
+  await calls[0].answer(page(['c1'], 2));
+  await step(() => list.loadMore());
+  await wait(9_999);
+  expect(list).toMatchObject({ loading: true, notice: null });
+  await wait(1);
+  expect(list).toMatchObject({ loading: false, notice: failed });
+  expect(ids()).toEqual(['c1']);
+  await step(() => list.loadMore());
+  expect(calls).toHaveLength(3);
+  await calls[2].answer(page(['c2'], 2));
+  expect(ids()).toEqual(['c1', 'c2']);
+  expect(list).toMatchObject({ loading: false, notice: null });
+  await step(() => list.reload());
+  expect(stillOpen(storeA)).toHaveLength(1);
+});
+
+it('a new search ends the older request, and only the newer answer shows', async () => {
+  startSilentStore(true);
+  await show(storeA);
+  await calls[0].answer(page(['c1']));
+  await show(storeA, 'a');
+  await wait(300);
+  expect(calls).toHaveLength(2);
+  expect(calls[1].signal?.aborted).toBe(false);
+  await show(storeA, 'ab');
+  expect(calls[1].signal?.aborted).toBe(true);
+  await wait(300);
+  expect(calls).toHaveLength(3);
+  expect(calls[2].signal?.aborted).toBe(false);
+  // The ended request neither says it failed nor stops the spinner of the newer one.
+  expect(list).toMatchObject({ loading: true, notice: null });
+  await calls[1].answer(page(['old']));
+  expect(list).toMatchObject({ loading: true, notice: null });
+  expect(ids()).toEqual(['c1']);
+  await calls[2].answer(page(['new']));
+  expect(ids()).toEqual(['new']);
+  expect(list).toMatchObject({ loading: false, notice: null });
+});
+
+it('a second request for the next page ends the first, so one is open at a time', async () => {
+  startSilentStore();
+  await show(storeA);
+  await calls[0].answer(page(['c1'], 2));
+  const { loadMore } = list;
+  await step(() => { loadMore(); loadMore(); });
+  expect(calls.slice(1).map(call => call.signal?.aborted)).toEqual([true, false]);
+  expect(list).toMatchObject({ loading: true, notice: null });
+});
+
+it('the list read ends with its session, when the panel closes and on unmount', async () => {
+  startSilentStore();
+  await show(storeA);
+  expect(stillOpen(storeA)).toHaveLength(1);
+  await show(storeB);
+  expect(stillOpen(storeA)).toHaveLength(0);
+  expect(stillOpen(storeB)).toHaveLength(1);
+  await show(storeB, '', false);
+  expect(stillOpen(storeB)).toHaveLength(0);
+  await show(storeB);
+  expect(stillOpen(storeB)).toHaveLength(1);
+  await leave();
+  expect(stillOpen(storeB)).toHaveLength(0);
+});
+
+it('the Customers door check ends with its session and on unmount, and an ended check does not open the door', async () => {
+  startSilentStore();
+  await showDoor(storeA);
+  expect(stillOpen(storeA)).toHaveLength(1);
+  await showDoor(storeB);
+  expect(stillOpen(storeA)).toHaveLength(0);
+  expect(stillOpen(storeB)).toHaveLength(1);
+  expect(readable).toBe(false);
+  await leave();
+  expect(stillOpen(storeB)).toHaveLength(0);
 });

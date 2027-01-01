@@ -1,6 +1,11 @@
+// @vitest-environment happy-dom
 import type { SyncContext } from '@tallyui/core';
+import { act, createElement } from 'react';
+// @ts-expect-error The app has react-dom but not @types/react-dom.
+import { createRoot } from 'react-dom/client';
 import { afterEach, expect, it, vi } from 'vitest';
-import { CUSTOMER_FIELD_CONFIG_QUERY, CUSTOMER_FIELD_EMPTY, customerFieldDefs, customerFieldsQuery, customerFieldValue, readCustomerFields, type CustomerFieldDef } from './customer-fields';
+import { CUSTOMER_FIELD_CONFIG_QUERY, CUSTOMER_FIELD_EMPTY, customerFieldDefs, customerFieldsQuery, customerFieldValue, readCustomerFields, useCustomerFields, type CustomerFieldDef } from './customer-fields';
+import type { Session } from './session';
 
 const context: SyncContext = {
   connectorId: 'vendure', baseUrl: 'https://shop.example.com',
@@ -176,4 +181,46 @@ it('readCustomerFields rejects GraphQL errors and HTTP 403', async () => {
     .mockResolvedValueOnce(Response.json({}, { status: 403 })));
   await expect(readCustomerFields(context, 'c1', 'en-GB')).rejects.toThrow('Forbidden');
   await expect(readCustomerFields(context, 'c1', 'en-GB')).rejects.toThrow('HTTP 403');
+});
+
+// app#1476: the hook rendered for real, against a store that answers only when told to.
+type Call = { url: string; signal?: AbortSignal | null; answered?: true; answer(body: unknown): Promise<void> };
+let calls: Call[];
+let root: { render(node: unknown): void; unmount(): void } | undefined;
+const step = (run: () => void, ms = 0) => act(async () => { run(); await vi.advanceTimersByTimeAsync(ms); });
+const leave = () => step(() => root!.unmount());
+/** The requests to that store that are neither answered nor ended. */
+const stillOpen = (store: { url: string }) => calls.filter(call => call.url.startsWith(store.url) && !call.answered && !call.signal?.aborted);
+function startSilentStore() {
+  calls = [];
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  vi.stubGlobal('fetch', (url: string, { signal }: RequestInit) => new Promise((resolve, reject) => {
+    const stop = () => reject(signal?.reason);
+    if (signal?.aborted) stop();
+    else signal?.addEventListener('abort', stop);
+    const call: Call = { url, signal, answer: data => step(() => { call.answered = true; resolve({ ok: true, status: 200, json: async () => data }); }) };
+    calls.push(call);
+  }));
+  root = createRoot(document.createElement('div'));
+}
+afterEach(() => { if (root) act(() => root!.unmount()); root = undefined; vi.useRealTimers(); });
+const storeA = { url: 'https://a.test', token: 'a' } as Session, storeB = { url: 'https://b.test', token: 'b' } as Session;
+function Probe({ session, id }: { session: Session; id: string }) { useCustomerFields(session, id, 'en-GB'); return null; }
+const show = (session: Session, id: string) => step(() => root!.render(createElement(Probe, { session, id })));
+
+it('both field reads end with their customer, their session and the sheet', async () => {
+  startSilentStore();
+  await show(storeA, 'c1');
+  expect(stillOpen(storeA)).toHaveLength(1);
+  await show(storeA, 'c2');
+  expect(calls.map(call => call.signal?.aborted)).toEqual([true, false]);
+  // The store's field list answers, so the customer's values are asked for.
+  await calls[1].answer(config);
+  expect(stillOpen(storeA)).toHaveLength(1);
+  await show(storeB, 'c2');
+  expect(stillOpen(storeA)).toHaveLength(0);
+  expect(stillOpen(storeB)).toHaveLength(1);
+  await leave();
+  expect(stillOpen(storeB)).toHaveLength(0);
 });

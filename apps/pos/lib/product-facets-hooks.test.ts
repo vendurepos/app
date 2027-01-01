@@ -3,7 +3,7 @@ import { act, createElement } from 'react';
 // @ts-expect-error The app has react-dom (for the web build) but not @types/react-dom.
 import { createRoot } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { storedFacetsKey, useBrandFacetIds, usePublicFacetIds } from './product-facets';
+import { cachedPublicFacets, loadStoredFacets, storedFacetsKey, useBrandFacetIds, usePublicFacetIds } from './product-facets';
 import { defaultStore, type Session } from './session';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -89,4 +89,65 @@ it('with nothing stored, a failed first read leaves both hooks empty', async () 
   unmount();
   await render(ShownProbe, session);
   expect(result).toBeNull();
+});
+
+// app#1476: the hook rendered for real, against a store that answers only when told to.
+type Call = { url: string; signal?: AbortSignal | null; answered?: true; answer(body: unknown): Promise<void> };
+let calls: Call[];
+const step = (run: () => void, ms = 0) => act(async () => { run(); await vi.advanceTimersByTimeAsync(ms); });
+const leave = () => step(() => root!.unmount());
+/** The requests to that store that are neither answered nor ended. */
+const stillOpen = (store: { url: string }) => calls.filter(call => call.url.startsWith(store.url) && !call.answered && !call.signal?.aborted);
+/** `deaf`: requests ignore their signal, so an answer can still arrive after the abort. */
+function startSilentStore(deaf = false) {
+  calls = [];
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+  vi.stubGlobal('fetch', (url: string, { signal }: RequestInit) => new Promise((resolve, reject) => {
+    const stop = () => reject(signal?.reason);
+    if (!deaf && signal?.aborted) stop();
+    else if (!deaf) signal?.addEventListener('abort', stop);
+    const call: Call = { url, signal, answer: data => step(() => { call.answered = true; resolve({ ok: true, status: 200, json: async () => data }); }) };
+    calls.push(call);
+  }));
+}
+afterEach(() => { vi.useRealTimers(); });
+const show = (Probe: typeof BrandProbe, session: Session) => {
+  root ??= createRoot(document.createElement('div'));
+  return step(() => root!.render(createElement(Probe, { session })));
+};
+const facets = (id: string) => ({ data: { facets: { items: [{ id, code: 'brand' }] } } });
+const probes = [['useBrandFacetIds', BrandProbe], ['usePublicFacetIds', ShownProbe]] as const;
+
+it.each(probes)('%s ends its read with its session and on unmount', async (name, Probe) => {
+  startSilentStore();
+  const storeA = makeSession(`https://a-${name}.example`), storeB = makeSession(`https://b-${name}.example`);
+  await show(Probe, storeA);
+  expect(stillOpen(storeA)).toHaveLength(1);
+  await show(Probe, storeB);
+  expect(stillOpen(storeA)).toHaveLength(0);
+  expect(stillOpen(storeB)).toHaveLength(1);
+  await leave();
+  expect(stillOpen(storeB)).toHaveLength(0);
+});
+
+it.each(probes)('%s: an ended read that still answers does not replace the newer list, in memory or on the device', async (name, Probe) => {
+  startSilentStore(true);
+  const store = makeSession(`https://late-${name}.example`), key = storedFacetsKey(store);
+  await show(Probe, store);
+  await show(Probe, { ...store });
+  await calls[1].answer(facets('9'));
+  await calls[0].answer(facets('2'));
+  expect(result).toEqual(new Set(['9']));
+  expect(cachedPublicFacets(key)).toEqual([{ id: '9', code: 'brand' }]);
+  expect(loadStoredFacets(key)).toEqual([{ id: '9', code: 'brand' }]);
+});
+
+it.each(probes)('%s: an ended read does not put the stored list in memory', async (name, Probe) => {
+  startSilentStore();
+  const store = makeSession(`https://ended-${name}.example`), key = storedFacetsKey(store);
+  defaultStore().setItem(key, storedList);
+  await show(Probe, store);
+  await leave();
+  expect(stillOpen(store)).toHaveLength(0);
+  expect(cachedPublicFacets(key)).toBeNull();
 });

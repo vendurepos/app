@@ -25,8 +25,9 @@ export function useCustomerAccess(session: Session): CustomerAccess {
   useEffect(() => {
     setAccess(NO_ACCESS);
     let cancelled = false;
-    customerAccess(sessionContext(session), cashier).then(result => { if (!cancelled) setAccess(result); });
-    return () => { cancelled = true; };
+    const controller = new AbortController();
+    customerAccess({ ...sessionContext(session), signal: controller.signal }, cashier).then(result => { if (!cancelled) setAccess(result); });
+    return () => { cancelled = true; controller.abort(); };
   }, [session, cashier]);
   return access;
 }
