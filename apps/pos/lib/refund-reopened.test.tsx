@@ -208,7 +208,7 @@ const runTimers = (held: Map<unknown, () => void>) => act(async () => held.forEa
 const startButton = () => find<HTMLButtonElement>('refund-start');
 /** What the page says under Refund while an earlier send has not ended (app#1509), or null. */
 const waiting = () => find('refund-waiting')?.textContent ?? null;
-const WAITING = "The store hasn't confirmed the last refund on this order yet, so Refund is off. It comes on again by itself within a few minutes.";
+const WAITING = 'Refund is off while the till makes sure the last refund on this order is finished. It comes on again by itself within a few minutes.';
 /** r1 and c2, the order of events chosen: the refund's saving is held in the store. The plugin saves it in one transaction, so while that waits
  * (for a lock or the card processor) the new sheet's read gets the order from before; then the refund is saved, and both answers are on their way. */
 async function reopenBeforeTheRefundIsSaved() {
@@ -331,6 +331,20 @@ it('w2: with the register closed its text is there in place of Refund, and nothi
   expect([startButton()?.disabled, waiting()]).toEqual([true, WAITING]);
   await show(true, { register: { ...registerSession, status: 'closed' } });
   expect([startButton(), find('refund-needs-register')?.textContent, waiting()]).toEqual([null, englishT('vendurepos.refund_sheet.needs_register'), null]);
+  await act(async () => end('unchanged'));
+});
+
+it('w3: nothing is left to refund at the till while a send of the order is open: neither Refund nor the text is there', async () => {
+  await start('EUR');
+  store.refund({ id: 'other', payload: { totalMinor: 1904, clientRefundId: 'other', lines: [{ orderLineId: 'L1', quantity: 2 }] } } as OrderRefundEnvelope);
+  await reopen();
+  await settle();
+  expect([store.itemsRefunded(), store.kinds()]).toEqual([2, ['order', 'order']]);
+  let end!: ReturnType<typeof beginRefundSend>;
+  await act(async () => { end = beginRefundSend(session.url, 'order-1', 'refund-1', refunds); });
+  // The sheet is there, with an open register and nothing to send again: only what is left decides.
+  expect([find('refund-sheet') !== null, find('refund-needs-register'), find('refund-send-again')]).toEqual([true, null, null]);
+  expect([startButton(), waiting()]).toEqual([null, null]);
   await act(async () => end('unchanged'));
 });
 
@@ -967,11 +981,8 @@ it('h7: the page is loaded again: a lost answer holds the order for what is left
   expect([sends(), entryNames()]).toEqual([['open 0, changed 1'], []]);
 });
 
-it('h7: signed out and in after a lost answer, then the page is loaded again: Refund is off and the page says why, until the limit has run out', async () => {
-  const { refund } = await loseTheAnswer();
-  await signOutAndIn();
-  await settle(refund);
-  expect([startButton()?.disabled, waiting()]).toEqual([true, WAITING]);
+/** Loads the page again a minute after the answer was lost, with the same `refunds`. Returns the one timer of what is left of the limit. */
+async function loadThePageAgain() {
   const lostAt = Number(localStorage.getItem(entryName(session.url, 'order-1')));
   act(() => root.unmount());
   const clock = vi.spyOn(Date, 'now').mockReturnValue(lostAt + 60_000);
@@ -982,6 +993,15 @@ it('h7: signed out and in after a lost answer, then the page is loaded again: Re
   expect([sheets.RefundSheet === RefundSheet, held.size]).toEqual([false, 1]);
   root = createRoot(container);
   await show(true, { sheets });
+  return held;
+}
+
+it('h7: signed out and in after a lost answer, then the page is loaded again: Refund is off and the page says why, until the limit has run out', async () => {
+  const { refund } = await loseTheAnswer();
+  await signOutAndIn();
+  await settle(refund);
+  expect([startButton()?.disabled, waiting()]).toEqual([true, WAITING]);
+  const held = await loadThePageAgain();
   await asked('order', 'refund', 'order', 'order');
   await settle(refund);
   expect([startButton()?.disabled, waiting()]).toEqual([true, WAITING]);
@@ -990,6 +1010,27 @@ it('h7: signed out and in after a lost answer, then the page is loaded again: Re
   expect([startButton()?.disabled, waiting()]).toEqual([true, null]);
   await settle(refund);
   expect([startButton()?.disabled, waiting()]).toEqual([false, null]);
+});
+
+it('h7: the page is loaded again after a lost answer and Send again gets one: Refund stays off, with the text under the answer, until the limit has run out', async () => {
+  const { refund } = await loseTheAnswer();
+  const held = await loadThePageAgain();
+  await asked('order', 'refund', 'order');
+  await settle(refund);
+  expect(await press('refund-send-again')).toBe(true);
+  await asked('order', 'refund', 'order', 'refund');
+  await deliver(store.asks[3]);
+  await asked('order', 'refund', 'order', 'refund', 'order');
+  await settle(refund);
+  expect([find('refund-message')?.textContent, startButton()?.disabled, waiting()])
+    .toEqual([englishT('vendurepos.till_refund.applied', { amount: formatMoney({ amount: 952, currency: 'EUR' })! }), true, WAITING]);
+  expect([store.itemsRefunded(), await records()]).toEqual([1, ['applied']]);
+  expect(store.commands).toEqual(Array(2).fill(store.commands[0]));
+  await runTimers(held);
+  await asked('order', 'refund', 'order', 'refund', 'order', 'order');
+  await deliver(store.asks[5]);
+  await settle(refund);
+  expect([startButton()?.disabled, waiting(), store.itemsRefunded()]).toEqual([false, null, 1]);
 });
 
 it('h7: a stored time in the future holds for the limit and no longer; one that is over, or is no time, holds nothing and is removed', async () => {
