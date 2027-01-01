@@ -155,7 +155,7 @@ describe('cash rounding across channel tax modes and currencies', () => {
       return (await response.json()).results[0];
     };
     const session = { registerId: randomUUID(), sessionId: randomUUID() };
-    expect(await post('register.session.open', 1, { ...session, openedAt: new Date().toISOString(), countedFloatMinor: 0 })).toMatchObject({ status: 'applied' });
+    expect(await post('register.session.open', 6, { ...session, openedAt: new Date().toISOString(), countedFloatMinor: 0 })).toMatchObject({ status: 'applied' });
     const refund = () => post('order.refund', 5, { ...session, orderId, clientRefundId: randomUUID(), createdAt: new Date().toISOString(),
       lines: [{ orderLineId: order.lines[0].id, quantity: 1, restock: false }], shippingMinor: 0, adjustmentMinor: 0, totalMinor: 10000,
       destination: 'cash', reason: 'Returned at till', seenRefundIds: [] });
