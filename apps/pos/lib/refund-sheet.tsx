@@ -91,7 +91,7 @@ export function RefundSheet({ order, stale = false, session, cashierRef, cashier
       setMessage(refundMessage({ kind: 'pending', record }, order.currencyCode, t));
       setResend(record.envelope);
     }, () => {
-      if (!cancelled) setMessage({ text: t('vendurepos.refund_sheet.failed'), sendAgain: false, signInAgain: false, done: false });
+      if (!cancelled) setMessage({ text: t('vendurepos.refund_sheet.pending_unread'), sendAgain: false, signInAgain: false, done: false });
     });
     return () => { cancelled = true; };
     // t is left out: a language change must not reset an open refund.
@@ -196,7 +196,11 @@ export function RefundSheet({ order, stale = false, session, cashierRef, cashier
     } catch {
       setRecord(null);
       setCorrection(null);
-      setMessage({ text: t('vendurepos.refund_sheet.failed'), sendAgain: false, signInAgain: false, done: false });
+      const sent = ending !== 'unchanged';
+      // A stuck write blocks every later send of this order until a reload, so Send again is not offered (#1510).
+      if (sent) setResend(null);
+      setMessage({ text: sent ? t('vendurepos.refund_sheet.answer_not_saved') : fresh ? t('vendurepos.refund_sheet.failed') : t('vendurepos.till_refund.pending'),
+        sendAgain: false, signInAgain: false, done: false });
       mintIds();
     } finally {
       inFlight.current = false;

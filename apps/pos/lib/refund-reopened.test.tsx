@@ -17,6 +17,7 @@ import { OrderSheet } from './order-sheet';
 import { beginRefundSend, SEND_END_AFTER_CLOSE_MS, useRefundSends } from './refund-sends';
 import { RefundSheet, useOpenSessionId } from './refund-sheet';
 import type { Session } from './session';
+import { REFUND_WRITE_TIMEOUT_MS } from './till-refund';
 import { READ_TIMEOUT_MS } from './use-sale-settings';
 // app#1471: an order closed and opened again while its refund is on the way. Only the UI components and fetch are fake.
 const fields: Record<string, (text: string) => void> = {};
@@ -641,6 +642,275 @@ it('k1: the write of the answer never settles: signed out and in, Refund is off 
   await refundTheItemLeft();
 });
 
+// s1 to s14 (app#1510): the store has answered, and the till cannot store the answer. The numbers are the rows of the table in the issue's spec; row 9 is h2d, row 10 is h2e and r3.
+const NOT_SAVED = englishT('vendurepos.refund_sheet.answer_not_saved'), PENDING = englishT('vendurepos.till_refund.pending'), LOST = englishT('vendurepos.till_refund.unknown'), DISK_FULL = 'database or disk is full';
+const REFUNDED = englishT('vendurepos.till_refund.applied', { amount: formatMoney({ amount: 952, currency: 'EUR' })! });
+/** The text above the buttons, and whether Send again is off; undefined when it is not there. */
+const shown = () => [find('refund-message')?.textContent, find<HTMLButtonElement>('refund-send-again')?.disabled];
+const submitButton = () => find<HTMLButtonElement>('refund-submit');
+
+/** What the till's storage does with an answer: `refuses` resolves with an error, as RxDB refuses a write; `waits` until `free` is called, which stores it or refuses it;
+ * `throws` as SQLite does on a full disk. `seen` counts the writes; `restore` gives the storage back. */
+function breakTheWrite(how: 'refuses' | 'waits' | 'throws') {
+  const storage = refunds.storageInstance, original = storage.bulkWrite, bulkWrite = original.bind(storage), seen = vi.fn();
+  let free!: (stores: boolean) => void;
+  const freed = new Promise<boolean>((resolve) => { free = resolve; });
+  storage.bulkWrite = async (rows, context) => {
+    if (context !== 'incremental-write') return bulkWrite(rows, context);
+    seen();
+    if (how === 'throws') throw new Error(DISK_FULL);
+    if (how === 'waits' && await freed) return bulkWrite(rows, context);
+    const refusal = { status: 422 as const, isError: true as const, documentId: rows[0].document.id, writeRow: rows[0], validationErrors: [], schema: storage.schema, context };
+    return { error: [refusal] };
+  };
+  return { seen, free, restore: () => { storage.bulkWrite = original; } };
+}
+
+/** The first refund of one item is out and its answer is not there yet. `limit` has the timer of the write, `held` the one of the hold. */
+async function sendTheFirst() {
+  await start('EUR', true);
+  await deliver(store.asks[0]);
+  const limit = holdReadTimeouts(REFUND_WRITE_TIMEOUT_MS), held = holdReadTimeouts(SEND_END_AFTER_CLOSE_MS);
+  expect(await refundOne()).toEqual(first);
+  await asked('order', 'refund');
+  return { refund: store.asks[1], limit, held };
+}
+
+/** s1, s11 and s12: the store has saved the refund, and the till's storage refuses the answer. */
+async function refuseTheFirst() {
+  const sending = await sendTheFirst(), write = breakTheWrite('refuses');
+  await deliver(sending.refund);
+  await until(() => expect(write.seen).toHaveBeenCalledOnce());
+  await settle(sending.refund);
+  expect([shown(), store.itemsRefunded(), await records()]).toEqual([[NOT_SAVED, undefined], 1, ['pending']]);
+  return { ...sending, write };
+}
+
+/** s3, s5 and s14: the answer is there and its write does not end. Until the limit runs out the form is off and says nothing. */
+async function waitForTheWrite({ refund, limit, held }: Awaited<ReturnType<typeof sendTheFirst>>, write: ReturnType<typeof breakTheWrite>) {
+  expect(limit.size).toBe(0);
+  await deliver(refund);
+  await until(() => expect(write.seen).toHaveBeenCalledOnce());
+  await settle(refund);
+  expect([shown(), submitButton()?.disabled, limit.size, held.size]).toEqual([[undefined, undefined], true, 1, 0]);
+}
+
+/** The form stays open and off, without Send again, until the limit of the hold has run out and the order is read once more; then it is on, with `left` items. */
+async function offUntilTheOrderIsRead({ refund, limit, held }: Awaited<ReturnType<typeof sendTheFirst>>, left: number) {
+  const state = () => [...shown(), submitButton()?.disabled, limit.size, held.size, entryNames()];
+  await settle(refund);
+  expect(state()).toEqual([NOT_SAVED, undefined, true, 0, 1, [entryName(session.url, 'order-1')]]);
+  expect(store.kinds()).toEqual(['order', 'refund']);
+  await runTimers(held);
+  await asked('order', 'refund', 'order');
+  expect(state()).toEqual([NOT_SAVED, undefined, true, 0, 0, []]);
+  await deliver(store.asks[2]);
+  await settle(refund);
+  expect(state()).toEqual([NOT_SAVED, undefined, false, 0, 0, []]);
+  expect(find('refund-form')?.textContent).toContain(`${left} left to refund`);
+  expect([store.kinds(), store.commands.length]).toEqual([['order', 'refund', 'order'], 1]);
+}
+
+/** Runs `work` and returns the messages of the promises it left rejected with nobody listening. */
+async function unhandledIn(work: () => Promise<void>) {
+  const unhandled = vi.fn();
+  process.on('unhandledRejection', unhandled);
+  try {
+    await work();
+    await new Promise(resolve => setImmediate(resolve));
+  } finally {
+    process.off('unhandledRejection', unhandled);
+  }
+  return unhandled.mock.calls.map(([error]) => error instanceof Error ? error.message : String(error));
+}
+
+it('s1: the store saves the refund and the till cannot store the answer: the page says so without Send again, and Refund is off until the limit has run out and the order is read once more', async () => {
+  const sending = await refuseTheFirst();
+  await offUntilTheOrderIsRead(sending, 1);
+  expect([store.itemsRefunded(), await records()]).toEqual([1, ['pending']]);
+});
+
+it('s2: the store refuses the refund and the till cannot store that either: the same, with both items left', async () => {
+  const sending = await sendTheFirst(), write = breakTheWrite('refuses');
+  await act(async () => sending.refund.lose(200, tooMuch(store.commands[0].id)));
+  await until(() => expect(write.seen).toHaveBeenCalledOnce());
+  await offUntilTheOrderIsRead(sending, 2);
+  expect([store.itemsRefunded(), await records()]).toEqual([0, ['pending']]);
+});
+
+it('s3: the write of the answer never ends: once its limit has run out the page says so, and Refund is off as in s1', async () => {
+  const sending = await sendTheFirst(), write = breakTheWrite('waits');
+  await waitForTheWrite(sending, write);
+  await runTimers(sending.limit);
+  await offUntilTheOrderIsRead(sending, 1);
+  expect([store.itemsRefunded(), await records(), write.seen.mock.calls.length]).toEqual([1, ['pending'], 1]);
+  await act(async () => write.free(true));
+  await until(async () => expect(await records()).toEqual(['applied']));
+});
+
+it.each(['refuses', 'waits'] as const)('s1 and s3: the order is opened again within the limit of the hold (the write %s): the refund is pending and can be sent again', async (how) => {
+  const sending = await sendTheFirst(), write = breakTheWrite(how), { refund, limit, held } = sending;
+  if (how === 'waits') await waitForTheWrite(sending, write);
+  else await deliver(refund);
+  await runTimers(limit);
+  await settle(refund);
+  expect(shown()).toEqual([NOT_SAVED, undefined]);
+  await reopen();
+  await settle(refund);
+  expect([shown(), startButton(), held.size, store.commands.length]).toEqual([[PENDING, false], null, 1, 1]);
+  write.free(false);
+  await settle(refund);
+});
+
+it('s4: the write of the answer ends before its limit: the refund is shown, and no timer is left', async () => {
+  const sending = await sendTheFirst(), write = breakTheWrite('waits'), { limit, held } = sending;
+  await waitForTheWrite(sending, write);
+  await act(async () => write.free(true));
+  await asked('order', 'refund', 'order');
+  expect([shown(), startButton()?.disabled, limit.size, held.size, entryNames()]).toEqual([[REFUNDED, undefined], true, 0, 0, []]);
+  await settle();
+  expect([shown(), startButton()?.disabled, await records()]).toEqual([[REFUNDED, undefined], false, ['applied']]);
+  await refundTheItemLeft();
+  expect(limit.size).toBe(0);
+});
+
+it.each([['stored', true, 'applied'], ['refused', false, 'pending']] as const)('s5: the write of the answer ends after its limit, and is %s: the page does not change, and nothing is left unhandled', async (_, stores, status) => {
+  const sending = await sendTheFirst(), write = breakTheWrite('waits');
+  expect(await unhandledIn(async () => {
+    await waitForTheWrite(sending, write);
+    await runTimers(sending.limit);
+    await settle(sending.refund);
+    expect(shown()).toEqual([NOT_SAVED, undefined]);
+    await act(async () => write.free(stores));
+    await settle(sending.refund);
+    expect(await records()).toEqual([status]);
+    await offUntilTheOrderIsRead(sending, 1);
+  })).toEqual([]);
+  expect([store.itemsRefunded(), await records()]).toEqual([1, [status]]);
+});
+
+it('s6: the limit of the write does not count while the store has not answered', async () => {
+  const { refund, limit, held } = await sendTheFirst();
+  await settle(refund);
+  expect([shown(), submitButton()?.disabled, limit.size]).toEqual([[undefined, undefined], true, 0]);
+  await deliver(refund);
+  await asked('order', 'refund', 'order');
+  await settle();
+  expect([shown(), startButton()?.disabled, limit.size, held.size]).toEqual([[REFUNDED, undefined], false, 0, 0]);
+  expect([store.itemsRefunded(), await records()]).toEqual([1, ['applied']]);
+});
+
+it('s6: nor while the till still reads the order to find out what a refused Send again means', async () => {
+  const { refund, held } = await loseTheAnswer(), limit = holdReadTimeouts(REFUND_WRITE_TIMEOUT_MS);
+  refund.work();
+  expect(await press('refund-send-again')).toBe(true);
+  await asked('order', 'refund', 'refund');
+  const again = store.asks[2];
+  await act(async () => again.lose(200, tooMuch(store.commands[1].id)));
+  await asked('order', 'refund', 'refund', 'order');
+  const read = store.asks[3];
+  await settle(refund, again, read);
+  expect([shown(), limit.size]).toEqual([[LOST, true], 0]);
+  await deliver(read);
+  await asked('order', 'refund', 'refund', 'order', 'order');
+  await settle(refund, again);
+  expect([shown(), startButton()?.disabled, limit.size, held.size]).toEqual([[REFUNDED, undefined], false, 0, 0]);
+  expect([store.itemsRefunded(), await records()]).toEqual([1, ['applied']]);
+});
+
+it.each([['saved', 1], ['did not save', 0]] as const)('s7: the answer is lost, and the store %s the refund: the text of a lost answer with Send again as before, nothing is written and no timer of a write is left', async (_, saved) => {
+  const { refund, limit, held } = await sendTheFirst(), write = breakTheWrite('refuses');
+  if (saved) refund.work();
+  await act(async () => refund.lose(504));
+  await settle(refund);
+  expect([shown(), limit.size, held.size, write.seen.mock.calls.length]).toEqual([[LOST, false], 0, 1, 0]);
+  expect([store.itemsRefunded(), store.kinds(), await records()]).toEqual([saved, ['order', 'refund'], ['pending']]);
+});
+
+it('s8: Send again is answered and the till cannot store it: no Send again, and one hold, counted from that answer', async () => {
+  const { refund, held } = await loseTheAnswer(), [before] = held.keys(), limit = holdReadTimeouts(REFUND_WRITE_TIMEOUT_MS);
+  await reopen();
+  await asked('order', 'refund', 'order');
+  await deliver(store.asks[2]);
+  await settle(refund);
+  expect(shown()).toEqual([PENDING, false]);
+  refund.work();
+  const write = breakTheWrite('refuses');
+  expect(await press('refund-send-again')).toBe(true);
+  await asked('order', 'refund', 'order', 'refund');
+  await deliver(store.asks[3]);
+  await until(() => expect(write.seen).toHaveBeenCalledOnce());
+  await settle(refund);
+  const state = () => [...shown(), startButton()?.disabled, waiting(), limit.size, held.size];
+  expect([state(), held.has(before), entryNames()]).toEqual([[NOT_SAVED, undefined, true, WAITING, 0, 1], false, [entryName(session.url, 'order-1')]]);
+  await runTimers(held);
+  await asked('order', 'refund', 'order', 'refund', 'order');
+  expect([state(), entryNames()]).toEqual([[NOT_SAVED, undefined, true, null, 0, 0], []]);
+  await deliver(store.asks[4]);
+  await settle(refund);
+  expect([state(), store.kinds().length]).toEqual([[NOT_SAVED, undefined, false, null, 0, 0], 5]);
+  expect(store.commands).toEqual(Array(2).fill(store.commands[0]));
+  expect([store.itemsRefunded(), await records()]).toEqual([1, ['pending']]);
+  expect(await press('refund-start')).toBe(true);
+  expect(find('refund-form')?.textContent).toContain('1 left to refund');
+});
+
+it('s11: after s1 the page is loaded again: Send again is there, sends the same refund and shows it, and Refund is off until what is left of the limit has run out', async () => {
+  const { refund, write } = await refuseTheFirst();
+  write.restore();
+  const held = await loadThePageAgain();
+  await asked('order', 'refund', 'order');
+  await settle(refund);
+  expect([shown(), startButton()]).toEqual([[PENDING, false], null]);
+  expect(await press('refund-send-again')).toBe(true);
+  await asked('order', 'refund', 'order', 'refund');
+  await deliver(store.asks[3]);
+  await asked('order', 'refund', 'order', 'refund', 'order');
+  await settle(refund);
+  expect([shown(), startButton()?.disabled, waiting()]).toEqual([[REFUNDED, undefined], true, WAITING]);
+  expect(store.commands).toEqual(Array(2).fill(store.commands[0]));
+  expect([store.itemsRefunded(), await records()]).toEqual([1, ['applied']]);
+  await runTimers(held);
+  await asked('order', 'refund', 'order', 'refund', 'order', 'order');
+  await settle(refund);
+  expect([startButton()?.disabled, waiting(), store.commands.length, store.itemsRefunded()]).toEqual([false, null, 2, 1]);
+});
+
+it('s12: after s1 and its limit Refund is pressed in the same database: the first refund still waits, so no second one reaches the store', async () => {
+  const sending = await refuseTheFirst(), { refund, held, write } = sending;
+  await offUntilTheOrderIsRead(sending, 1);
+  write.restore();
+  expect(await press('refund-submit')).toBe(true);
+  await until(() => expect(shown()).toEqual([PENDING, false]));
+  await settle(refund);
+  expect([shown(), submitButton(), startButton()]).toEqual([[PENDING, false], null, null]);
+  expect([store.commands.length, store.itemsRefunded(), await records()]).toEqual([1, 1, ['pending']]);
+  expect([store.kinds(), held.size, entryNames()]).toEqual([['order', 'refund', 'order'], 0, []]);
+});
+
+it('s13: the till cannot read whether a refund is pending as the order is opened: the page says so, and not to check the amounts', async () => {
+  await start('EUR');
+  await settle();
+  await show(false);
+  const read = vi.spyOn(refunds, 'findOne').mockImplementationOnce(() => { throw new Error('The storage of the till fails'); });
+  await show(true);
+  await until(() => expect(read).toHaveBeenCalled());
+  await settle();
+  expect([shown(), startButton()?.disabled]).toEqual([[englishT('vendurepos.refund_sheet.pending_unread'), undefined], false]);
+  expect([store.kinds(), store.commands]).toEqual([['order', 'order'], []]);
+});
+
+it('s14: the storage throws on the write of the answer, so the write never ends: the page says so after the limit and not before, as in s3', async () => {
+  const sending = await sendTheFirst(), write = breakTheWrite('throws');
+  // RxDB does not catch it: that one error, and no other, is left unhandled.
+  expect(await unhandledIn(async () => {
+    await waitForTheWrite(sending, write);
+    await runTimers(sending.limit);
+    await offUntilTheOrderIsRead(sending, 1);
+  })).toEqual([DISK_FULL]);
+  expect([store.itemsRefunded(), await records()]).toEqual([1, ['pending']]);
+});
+
 // l1 and l2 (app#1482): the store saves the refund only after the till has lost its answer and the new sheet has read the order.
 it('l1: the answer is lost, then signed out and in, then the store saves the refund: no second refund', async () => {
   await start('EUR', true);
@@ -820,10 +1090,11 @@ it("h2c: a refund stopped by another refund's pending record was not sent, so it
 it('h2d: Send again fails before it is sent: that says nothing of the first send, so the hold stays', async () => {
   const { refund, held } = await loseTheAnswer();
   const timers = [...held.keys()];
-  vi.spyOn(refunds, 'findOne').mockImplementationOnce(() => { throw new Error('The storage of the till fails'); });
+  const read = vi.spyOn(refunds, 'findOne').mockImplementationOnce(() => { throw new Error('The storage of the till fails'); });
   expect(await press('refund-send-again')).toBe(true);
-  await until(() => expect(find('refund-message')?.textContent).toBe(englishT('vendurepos.refund_sheet.failed')));
+  await until(() => expect(read).toHaveBeenCalled());
   await settle(refund);
+  expect(shown()).toEqual([PENDING, false]);
   expect([store.commands.length, [...held.keys()]]).toEqual([1, timers]);
   await signOutAndIn();
   await settle(refund);

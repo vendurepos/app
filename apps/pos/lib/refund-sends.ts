@@ -27,7 +27,8 @@ function add(key: string, open: number, changed: number) {
  * Also how long it stays open when its answer was lost, did not settle the refund (it needs a manager) or could not be stored by the till: the store may have saved the refund, or may still save it (#1482, #1504).
  * Not zero: a request can still be out when the till signs out, and signing in to the same store with another channel opens another database,
  * without the pending record that would block a second refund. The longest send takes 170 s: 4 POSTs of 30 s, 3 version reads between them,
- * then an order read and a last version read, 10 s each. Another retry or a longer limit must raise this number. */
+ * then an order read and a last version read, 10 s each. Another retry or a longer limit must raise this number.
+ * The write of the answer (`REFUND_WRITE_TIMEOUT_MS`) is not counted, because the store is done by then. */
 export const SEND_END_AFTER_CLOSE_MS = 3 * 60_000;
 
 /** The refunds whose answer was lost, did not settle them (needs a manager) or could not be stored by the till, by address, order and refund; each ends its send, which is still open. */
