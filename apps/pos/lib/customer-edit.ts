@@ -156,7 +156,7 @@ export async function saveCustomer(context: SyncContext, row: CustomerRow | null
       if (Object.keys(address).length === 0) return { customer };
       // createVendureCustomer writes no address, so the addresses follow through the connector's update.
       try { return { customer: await updateVendureCustomer(context, customer.id, address) }; }
-      catch (error) { return { unclear: true, error: Object.keys(address).length === 1 && clearlyRefused(error)
+      catch (error) { return { unclear: true, error: Object.keys(address).length === 1 && (error instanceof ConnectorUnauthorizedError || clearlyRefused(error))
         ? `${t('vendurepos.customer_edit.address_after_create')} ${customerSaveError(error, t)}` : t('vendurepos.customer_edit.address_unknown') }; }
     }
     const patch = customerPatch(row, values, t);
@@ -167,7 +167,8 @@ export async function saveCustomer(context: SyncContext, row: CustomerRow | null
     return { customer: await updateVendureCustomer(context, row.id, { ...patch, ...address }) };
   } catch (error) {
     const message = customerSaveError(error, t, parts);
-    const clear = error instanceof ConnectorUnauthorizedError || (error instanceof CustomerServiceError && error.code === 'invalid') || (parts === 1 && clearlyRefused(error));
+    const clear = (error instanceof CustomerServiceError && error.code === 'invalid') ||
+      (parts === 1 && (error instanceof ConnectorUnauthorizedError || clearlyRefused(error)));
     return clear ? { error: message } : { error: message, unclear: true };
   }
 }

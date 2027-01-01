@@ -231,6 +231,50 @@ it('gives a customer with no address a billing address only, and an untouched or
   expect(more).toEqual([]);
 });
 const addressUnknown = 'The customer was added, but the address may not be saved. Close this customer, then open it from the list to check.';
+const forbidden = JSON.stringify({ errors: [{ message: 'Forbidden', extensions: { code: 'FORBIDDEN' } }] });
+const signedIn = JSON.stringify({ data: { activeAdministrator: { id: '1' } } });
+const saveForbidden = "This till's role can't add or change the store's customers. Ask the store's admin to add the Create customer and Update customer permissions.";
+const refusals = [[403, signedIn, saveForbidden], [401, JSON.stringify({ data: { activeAdministrator: null } }), SESSION_ENDED_TEXT]] as const;
+it.each(refusals)('marks a change as unclear on %i when the fields precede the refused address', async (_, probe, error) => {
+  vi.stubGlobal('fetch', vi.fn<typeof fetch>()
+    .mockResolvedValueOnce(new Response(JSON.stringify({ data: { customers: { totalItems: 1, items: [raw] } } })))
+    .mockResolvedValueOnce(new Response(JSON.stringify({ data: { customer: raw } })))
+    .mockResolvedValueOnce(new Response(JSON.stringify({ data: { updateCustomer: { ...raw, lastName: 'King' } } })))
+    .mockResolvedValueOnce(new Response(forbidden))
+    .mockResolvedValueOnce(new Response(probe)));
+  const edited = { billing: { address1: '5 Mill Lane', country: 'GB' } };
+  await expect(saveCustomer(context, row, { ...values, lastName: 'King' }, englishT, { stored: {}, edited }))
+    .resolves.toStrictEqual({ error, unclear: true });
+});
+it('reports a 403 without uncertainty for a fields-only change', async () => {
+  vi.stubGlobal('fetch', vi.fn<typeof fetch>()
+    .mockResolvedValueOnce(new Response(JSON.stringify({ data: { customer: raw } })))
+    .mockResolvedValueOnce(new Response(forbidden))
+    .mockResolvedValueOnce(new Response(signedIn)));
+  await expect(saveCustomer(context, row, { ...values, lastName: 'King' }, englishT)).resolves.toStrictEqual({ error: saveForbidden });
+});
+it.each(refusals)('explains a %i on the only address after creating the customer', async (_, probe, reason) => {
+  vi.stubGlobal('fetch', vi.fn<typeof fetch>()
+    .mockResolvedValueOnce(new Response(JSON.stringify({ data: { createCustomer: raw } })))
+    .mockResolvedValueOnce(new Response(JSON.stringify({ data: { customer: raw } })))
+    .mockResolvedValueOnce(new Response(forbidden))
+    .mockResolvedValueOnce(new Response(probe)));
+  const edited = { billing: { address1: '5 Mill Lane', country: 'GB' } };
+  await expect(saveCustomer(context, null, values, englishT, { stored: {}, edited })).resolves.toStrictEqual({
+    error: `The customer was added without the address. Edit the customer to add it. ${reason}`, unclear: true });
+});
+it('reports only address uncertainty on a 403 on the second address after creating the customer', async () => {
+  const stub = vi.fn<typeof fetch>()
+    .mockResolvedValueOnce(new Response(JSON.stringify({ data: { createCustomer: raw } })))
+    .mockResolvedValueOnce(new Response(JSON.stringify({ data: { customer: raw } })))
+    .mockResolvedValueOnce(new Response(JSON.stringify({ data: { createCustomerAddress: { id: 'a1' } } })))
+    .mockResolvedValueOnce(new Response(forbidden))
+    .mockResolvedValueOnce(new Response(signedIn));
+  vi.stubGlobal('fetch', stub);
+  const edited = { billing: { address1: '5 Mill Lane', country: 'GB' }, shipping: { address1: '6 Mill Lane', country: 'GB' } };
+  await expect(saveCustomer(context, null, values, englishT, { stored: {}, edited })).resolves.toStrictEqual({ error: addressUnknown, unclear: true });
+  expect(stub).toHaveBeenCalledTimes(5);
+});
 it('reports the create and an unclear address when the store stops answering', async () => {
   const stub = vi.fn<typeof fetch>()
     .mockResolvedValueOnce(new Response(JSON.stringify({ data: { createCustomer: raw } })))
