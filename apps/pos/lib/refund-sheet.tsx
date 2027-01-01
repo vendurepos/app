@@ -174,10 +174,22 @@ export function RefundSheet({ order, stale = false, session, cashierRef, cashier
     setSending(true);
     let endSend: ReturnType<typeof beginRefundSend> | undefined;
     let ending: RefundSendEnding = 'unchanged';
+    let readingPending = false;
     try {
       const envelope = build();
       endSend = beginRefundSend(session.url, envelope.payload.orderId, envelope.payload.clientRefundId, refunds!);
       const wire = fresh ? await readWithTimeout((signal) => refundWire({ ...sessionContext(session), signal, capabilities }, envelope, units), new AbortController().signal) : undefined;
+      if (fresh) {
+        // A sheet opened before the record was written never saw it. A new refund queued behind
+        // its stuck write would go out by itself when the write ends (#1510).
+        readingPending = true;
+        const record = await readWithTimeout(() => pendingRefund(refunds!, order.id), new AbortController().signal);
+        readingPending = false;
+        if (record) {
+          showAttempt(envelope, { kind: 'pending', record });
+          return;
+        }
+      }
       const store = storeRefundTransport(session, units);
       // Once the request is out, an error does not say what the store did (#1504).
       const transport: typeof store = { send: (batch) => { ending = 'unknown'; return store.send(batch); } };
@@ -204,7 +216,9 @@ export function RefundSheet({ order, stale = false, session, cashierRef, cashier
       if (sent) { setResend(null); setGaveUp(true); }
       setRecord(null);
       setCorrection(null);
-      setMessage({ text: sent ? t('vendurepos.refund_sheet.answer_not_saved') : t('vendurepos.refund_sheet.failed'), sendAgain: false, signInAgain: false, done: false });
+      const text = sent ? t('vendurepos.refund_sheet.answer_not_saved')
+        : readingPending ? t('vendurepos.refund_sheet.pending_unread') : t('vendurepos.refund_sheet.failed');
+      setMessage({ text, sendAgain: false, signInAgain: false, done: false });
       mintIds();
     } finally {
       inFlight.current = false;

@@ -645,7 +645,7 @@ it('k1: the write of the answer never settles: signed out and in, Refund is off 
   await refundTheItemLeft();
 });
 
-// s1 to s19 (app#1510): the store has answered, and the till cannot store the answer. The numbers to s17 are the rows of the tables in the issue's specs; row 9 is h2d and h2g, row 10 is h2e and r3.
+// s1 to s21 (app#1510): the store has answered, and the till cannot store the answer. The numbers to s17 are the rows of the tables in the issue's specs; row 9 is h2d and h2g, row 10 is h2e and r3.
 const NOT_SAVED = englishT('vendurepos.refund_sheet.answer_not_saved'), PENDING = englishT('vendurepos.till_refund.pending'), LOST = englishT('vendurepos.till_refund.unknown'), DISK_FULL = 'database or disk is full';
 const REFUNDED = englishT('vendurepos.till_refund.applied', { amount: formatMoney({ amount: 952, currency: 'EUR' })! });
 /** The text above the buttons, and whether Send again is off; undefined when it is not there. */
@@ -998,6 +998,47 @@ it('s19: the write of the answer has 20 seconds: 19 seconds after the answer the
   expect(sheet()).toEqual([NOT_SAVED]);
 });
 
+it.each([['stored', true], ['refused', false]] as const)('s20: the order opened again before the record was there: Refund shows the waiting refund and sends nothing when the answer is later %s', async (_, stores) => {
+  await reopenBeforeTheSend();
+  const limit = holdReadTimeouts(REFUND_WRITE_TIMEOUT_MS), held = holdReadTimeouts(SEND_END_AFTER_CLOSE_MS), write = breakTheWrite('waits');
+  await deliver(store.asks[1]);
+  await asked('order', 'order', 'order', 'refund');
+  const refund = store.asks[3];
+  await deliver(refund);
+  await until(() => expect(write.seen).toHaveBeenCalledOnce());
+  await runTimers(limit);
+  await settle(refund);
+  await runTimers(held);
+  await settle(refund);
+  expect([shown(), startButton()?.disabled, page.left, await records(), store.commands.length]).toEqual([[undefined, undefined], false, 1, ['pending'], 1]);
+  expect(await refundOne()).toEqual({ stoppedAt: null, form: expect.stringContaining('1 left to refund') });
+  await settle(refund);
+  expect([shown(), startButton(), submitButton(), store.commands.length]).toEqual([[PENDING, false], null, null, 1]);
+  await act(async () => write.free(stores));
+  await settle(refund);
+  expect([store.commands.length, store.itemsRefunded(), await records(), shown()]).toEqual([1, 1, [stores ? 'applied' : 'pending'], [PENDING, false]]);
+  write.restore();
+  expect(await press('refund-send-again')).toBe(true);
+  await settle(refund);
+  expect([store.itemsRefunded(), new Set(sent().map(row => row.clientRefundId)).size, await records()]).toEqual([1, 1, ['applied']]);
+});
+
+it('s21: the read before a new refund never answers: nothing is sent and Refund comes on again after the limit', async () => {
+  await start('EUR');
+  await settle();
+  const reads = holdReadTimeouts();
+  const read = vi.spyOn(refunds, 'findOne').mockImplementationOnce(() => ({ exec: () => new Promise(() => {}) } as never));
+  expect(await refundOne()).toEqual(first);
+  await until(() => expect(read).toHaveBeenCalled());
+  expect([shown(), submitButton()?.disabled, reads.size]).toEqual([[undefined, undefined], true, 1]);
+  await runTimers(reads);
+  await until(() => expect(find('refund-message')?.textContent).toBe(englishT('vendurepos.refund_sheet.pending_unread')));
+  expect([submitButton()?.disabled, store.commands, await records(), reads.size]).toEqual([false, [], [], 0]);
+  expect(await press('refund-submit')).toBe(true);
+  await settle();
+  expect([store.commands.length, store.itemsRefunded(), await records()]).toEqual([1, 1, ['applied']]);
+});
+
 // l1 and l2 (app#1482): the store saves the refund only after the till has lost its answer and the new sheet has read the order.
 it('l1: the answer is lost, then signed out and in, then the store saves the refund: no second refund', async () => {
   await start('EUR', true);
@@ -1223,7 +1264,7 @@ it('h2e: a first send fails before it is sent: it holds nothing, and Refund is o
   const held = holdReadTimeouts(SEND_END_AFTER_CLOSE_MS);
   vi.spyOn(refunds, 'findOne').mockImplementationOnce(() => { throw new Error('The storage of the till fails'); });
   expect(await refundOne()).toEqual(first);
-  await until(() => expect(find('refund-message')?.textContent).toBe(englishT('vendurepos.refund_sheet.failed')));
+  await until(() => expect(find('refund-message')?.textContent).toBe(englishT('vendurepos.refund_sheet.pending_unread')));
   await settle();
   expect([store.commands, store.kinds(), await records(), held.size, entryNames()]).toEqual([[], ['order'], [], 0, []]);
   expect(await press('refund-submit')).toBe(true);
