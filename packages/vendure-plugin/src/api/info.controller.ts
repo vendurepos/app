@@ -33,6 +33,7 @@ export type TallyInfo = { contracts: { 'order.create': number[]; register: numbe
   shippingMethods: ListedShippingMethod[];
   /** 9.5: the channel's receipt name, address and phone as the admin typed them, '' when empty. The till trims them and splits the lines. */
   receiptStore: { v: 1; name: string; address: string; phone: string };
+  tillClockAtSale: { v: 1 };
   lineTax: { none: boolean; classes: boolean }; device?: { name: string };
   /** TallyUI ADR-085 d7, d8: the signalling routes exist; `iceServers` only when the plugin's init option sets it. */
   customerDisplay: { v: 1; snapshot: 1; iceServers?: IceServer[] };
@@ -120,6 +121,7 @@ export class TallyInfoController {
       droppedCommands: { v: 1, maxCommands: MAX_DROPPED_COMMANDS, maxBytes: MAX_DROPPED_COMMANDS_BYTES, maxRowBytes: COMMANDS_BODY_MAX_BYTES }, // #1102: whatever the registerApproval option says
       refundRelease: { v: 2 },
       refundItemsLeft: { v: 1 },
+      tillClockAtSale: { v: 1 },
       // Match the exemption gate for this channel and session (#542).
       taxExempt, ...(taxExempt && TAX_EXEMPT_SUPPORT.taxExemptReason ? { taxExemptReason: TAX_EXEMPT_SUPPORT.taxExemptReason } : {}),
       taxExemptCoupons: TAX_EXEMPT_SUPPORT.taxExemptCoupons, coupons: true, permissions: sessionChannelPermissions(ctx),

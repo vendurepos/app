@@ -7,6 +7,7 @@
 - **The till can ask how many of each item are left to refund (#1425).** The new Admin query `tallyRefundItemsLeft` answers it, and says when dashboard refunds on several payments cannot be counted with certainty. It also gives the quantity and the price to count with, on how many items a till discount was given (#1433), and how many items were cancelled in the dashboard and can only be refunded there (#1428). `/tally/v1/info` lists `refundItemsLeft: { v: 1 }`.
 - **Receipts can show the store's name, address and phone (CHECKLIST 9.5).** An admin fills them in for each channel in the dashboard, under Settings, Channels. `/tally/v1/info` sends them to the till as `receiptStore: { v: 1, name, address, phone }`. An older app ignores them.
 - **The store tells the till its time (#1465).** `/tally/v1/info` has a new field `storeTime`, the server's time when it answers, so that a till can check its own clock before it opens a register. An answer with status 200 is sent with `Cache-Control: no-store`. An older app ignores the field.
+- **A sale made while the till's clock was wrong keeps its first time (#1490).** The store refuses a sale whose time is more than 24 hours ahead. When it is sent again with Retry, the order gets the time of the Retry. The time that the till showed at the sale is now added as a private note, which staff can read in the order's history. Reports do not use it. `/tally/v1/info` says so as `tillClockAtSale: { v: 1 }`. An older app does not send the time.
 
 ### Fixed
 
