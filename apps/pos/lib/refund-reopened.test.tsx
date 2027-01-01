@@ -1275,11 +1275,19 @@ it('h2e: a first send fails before it is sent: it holds nothing, and Refund is o
 it('h2e: a first send fails after the check and before it is sent: the page says the refund failed', async () => {
   await start('EUR', true);
   await settle();
-  next.notSent = true;
+  const findOne = refunds.findOne.bind(refunds);
+  let throws = 0;
+  vi.spyOn(refunds, 'findOne').mockImplementation((...args) => {
+    if (typeof args[0] === 'string' && throws === 0) {
+      throws++;
+      throw new Error('The storage of the till fails');
+    }
+    return findOne(...args);
+  });
   expect(await refundOne()).toEqual(first);
   await until(() => expect(find('refund-message')?.textContent).toBe(englishT('vendurepos.refund_sheet.failed')));
   await settle();
-  expect([next.notSent, store.commands, await records()]).toEqual([false, [], []]);
+  expect([throws, store.commands, await records()]).toEqual([1, [], []]);
 });
 
 it('h2f: a send the limit has ended, whose answer is then lost, starts no new hold', async () => {
