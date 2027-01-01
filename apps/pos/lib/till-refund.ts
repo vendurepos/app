@@ -299,6 +299,8 @@ const NO_READERS: RefundReaders = {
   readVersion: async () => undefined,
   readRefund: async () => { throw new Error('No reader for the refund'); },
 };
+/** How long storing the store's answer on the till may take: a write stuck in its storage never ends by itself (#1510). */
+export const REFUND_WRITE_TIMEOUT_MS = 20_000;
 /**
  * submitOrderRefund at the version the store speaks (#1297), with RefundAnswerPendingError as { kind: 'pending' }; any other error is rethrown.
  * `openSessionId` names the till's register session as the store's answer arrives (#595): TallyUI counts an applied refund there,
@@ -325,13 +327,20 @@ export async function sendTillRefund(refunds: PosRefundCollection, transport: Co
     return answer;
   } };
   const recovering = recoveringRefundTransport(reading, { ...readers, resent });
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  let giveUp!: () => void;
+  const tooLate = new Promise<never>((_, reject) => { giveUp = () => reject(new Error("The store's answer to the refund could not be stored in time")); });
+  // The clock starts once the store is done: a slow store must never end a send early.
+  const timed: typeof transport = { send: envelopes => recovering.send(envelopes).finally(() => { timer = setTimeout(giveUp, REFUND_WRITE_TIMEOUT_MS); }) };
   try {
-    const { outcome, record } = await submitOrderRefund({ refunds, transport: recovering, envelope, ...(wire ? { wire } : {}),
-      ...(openSessionId ? { openSessionId } : {}) });
+    const { outcome, record } = await Promise.race([tooLate, submitOrderRefund({ refunds, transport: timed, envelope, ...(wire ? { wire } : {}),
+      ...(openSessionId ? { openSessionId } : {}) })]);
     return { kind: 'answered', outcome, record, ...(outcome.kind === 'applied' && paidNow ? { paidNow } : {}) };
   } catch (error) {
     if (error instanceof RefundAnswerPendingError) return { kind: 'pending', record: error.record };
     throw error;
+  } finally {
+    clearTimeout(timer);
   }
 }
 
@@ -346,7 +355,7 @@ export function refundDoubt(attempt: RefundAttempt): RefundDoubt | null {
   return { orderId: payload.orderId, totalMinor, givenUpMinor };
 }
 
-export type RefundMessage = { text: string; sendAgain: boolean; signInAgain: boolean; done: boolean; doubt?: RefundDoubt };
+export type RefundMessage = { text: string; sendAgain: boolean; signInAgain: boolean; done: boolean; doubt?: RefundDoubt; notSent?: boolean };
 
 /** The till refuses below 0 (#525) and the plugin refuses 0 (#469), so show the rounding-exceeds text straight away. */
 export function refundAnswer(envelope: OrderRefundEnvelope, attempt: RefundAttempt, currency: string, t: AppT, precision = minorUnitDigits(currency)):
