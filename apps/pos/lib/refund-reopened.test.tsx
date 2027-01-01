@@ -457,7 +457,7 @@ it('k3: a refund with the sheet open takes its close listener away again, and cl
   expect(held.size).toBe(0);
 });
 
-/** k2 and k4: signed out and in while the refund is sent. The new sheet has read the order from before the refund; returns the one timer held. */
+/** k2, k4, k6 and k7: signed out and in while the refund is sent. The new sheet has read the order from before the refund; returns the one timer held. */
 async function signOutAndInBeforeTheAnswer() {
   await start('EUR', true);
   await deliver(store.asks[0]);
@@ -472,15 +472,59 @@ async function signOutAndInBeforeTheAnswer() {
   return held;
 }
 
-it('k2: signed out and in while the refund is sent: Refund is off until its answer has come and the order is read once more', async () => {
-  const held = await signOutAndInBeforeTheAnswer();
-  await deliver(store.asks[1]);
+/** k2 and k6: gives the till an answer that the closed database cannot store. Refund stays off, with a new timer, until that timer has run and the order is read once more. */
+async function offUntilTheLimit(held: Map<unknown, () => void>, answer: (refund: Ask) => void) {
+  const refund = store.asks[1], [before] = held.keys();
+  await act(async () => answer(refund));
+  await until(() => expect(held.has(before)).toBe(false));
+  await settle(refund);
+  expect([startButton()?.disabled, held.size, entryNames()]).toEqual([true, 1, [entryName(session.url, 'order-1')]]);
+  expect(store.kinds()).toEqual(['order', 'refund', 'order']);
+  await runTimers(held);
   await asked('order', 'refund', 'order', 'order');
-  expect([startButton()?.disabled, held.size, store.itemsRefunded()]).toEqual([true, 0, 1]);
+  expect([startButton()?.disabled, held.size, entryNames()]).toEqual([true, 0, []]);
   await deliver(store.asks[3]);
-  await settle();
+  await settle(refund);
   expect([startButton()?.disabled, store.kinds()]).toEqual([false, ['order', 'refund', 'order', 'order']]);
+}
+
+it('k2: signed out and in while the refund is sent, which the store then applies: Refund is off until the limit has run out and the order is read once more', async () => {
+  const held = await signOutAndInBeforeTheAnswer();
+  await offUntilTheLimit(held, refund => refund.deliver());
+  expect(store.itemsRefunded()).toBe(1);
   await refundTheItemLeft();
+});
+
+const heldAtStripe = (id: string): object => ({ code: 'needs_admin', id, reason: 'held_at_stripe', message: 'Check the payment' });
+const tooMuch = (id: string): object => ({ results: [{ id, status: 'rejected', error: { code: 'quantity_exceeds', message: 'Too much' } }] });
+it.each([['holds for a manager', 409, heldAtStripe], ['refuses', 200, tooMuch]])('k6: signed out and in while the refund is sent, which the store then %s: Refund is off until the limit has run out and the order is read once more', async (_, status, body) => {
+  const held = await signOutAndInBeforeTheAnswer(), refund = store.asks[1];
+  await offUntilTheLimit(held, ask => ask.lose(status, body(store.commands[0].id)));
+  expect([store.itemsRefunded(), store.commands.length]).toEqual([0, 1]);
+  expect(await refundOne()).toEqual(first);
+  await settle(refund);
+  expect([store.itemsRefunded(), store.commands.length]).toEqual([1, 2]);
+});
+
+it('k7: signed out and in while the refund is sent, which the store then holds for a manager, and the page is loaded again: the limit counts from the answer', async () => {
+  const signedOut = await signOutAndInBeforeTheAnswer(), [before] = signedOut.keys();
+  const name = entryName(session.url, 'order-1'), answeredAt = Number(localStorage.getItem(name)) + 60_000;
+  const clock = vi.spyOn(Date, 'now').mockReturnValue(answeredAt);
+  const refund = store.asks[1];
+  await act(async () => refund.lose(409, heldAtStripe(store.commands[0].id)));
+  await until(() => expect(signedOut.has(before)).toBe(false));
+  await settle(refund);
+  expect([entryNames(), localStorage.getItem(name)]).toEqual([[name], String(answeredAt)]);
+  act(() => root.unmount());
+  clock.mockReturnValue(answeredAt + 30_000);
+  const held = holdReadTimeouts(SEND_END_AFTER_CLOSE_MS - 30_000);
+  vi.resetModules();
+  const fresh = await import('./refund-sends');
+  expect(held.size).toBe(1);
+  const sends = await showSends(fresh.useRefundSends, [session.url, 'order-1']);
+  expect(sends()).toEqual(['open 1, changed 0']);
+  await runTimers(held);
+  expect([sends(), entryNames()]).toEqual([['open 0, changed 1'], []]);
 });
 
 it('k4: signed out and in while the refund is sent, and its answer is lost: Refund is off until the limit has run out and the order is read once more', async () => {
@@ -696,10 +740,10 @@ it('h2c: only a known answer to the same refund ends a hold, and no other send r
   await send('A', 'unknown');
   const timers = [...held.keys()];
   expect(timers).toHaveLength(1);
-  // B is stopped by A's pending record, then B is answered, then A is not sent, then A ends with an error.
-  for (const [id, ending, answered] of [['B', 'unchanged', true], ['B', 'changed', true], ['A', 'unchanged', true], ['A', 'changed', false]] as const) {
-    await send(id, ending, answered);
-    expect([[id, ending, answered], sends(), [...held.keys()]]).toEqual([[id, ending, answered], ['open 1, changed 0'], timers]);
+  // B is stopped by A's pending record, then B is answered, then A is not sent.
+  for (const [id, ending] of [['B', 'unchanged'], ['B', 'changed'], ['A', 'unchanged']] as const) {
+    await send(id, ending);
+    expect([[id, ending], sends(), [...held.keys()]]).toEqual([[id, ending], ['open 1, changed 0'], timers]);
   }
   await send('A', 'changed');
   expect([sends(), held.size]).toEqual([[expect.stringMatching(/^open 0, changed [1-9]/)], 0]);
@@ -732,6 +776,35 @@ it('h2d: Send again fails before it is sent: that says nothing of the first send
   await signOutAndIn();
   await settle(refund);
   expect([startButton()?.disabled, held.size]).toEqual([true, 1]);
+});
+
+it('h2e: a first send fails before it is sent: it holds nothing, and Refund is on again without a new read of the order', async () => {
+  await start('EUR', true);
+  await settle();
+  const held = holdReadTimeouts(SEND_END_AFTER_CLOSE_MS);
+  vi.spyOn(refunds, 'findOne').mockImplementationOnce(() => { throw new Error('The storage of the till fails'); });
+  expect(await refundOne()).toEqual(first);
+  await until(() => expect(find('refund-message')?.textContent).toBe(englishT('vendurepos.refund_sheet.failed')));
+  await settle();
+  expect([store.commands, store.kinds(), await records(), held.size, entryNames()]).toEqual([[], ['order'], [], 0, []]);
+  expect(await press('refund-submit')).toBe(true);
+  await settle();
+  expect([store.commands.length, store.itemsRefunded(), await records()]).toEqual([1, 1, ['applied']]);
+});
+
+it('h2f: a send the limit has ended, whose answer is then lost, starts no new hold', async () => {
+  const url = `https://${mintUuid()}.example.com`, held = holdReadTimeouts(SEND_END_AFTER_CLOSE_MS);
+  const sends = await showSends(useRefundSends, [url, 'order-1']);
+  const closing: Parameters<typeof beginRefundSend>[3] = { onClose: [] };
+  const state = () => [sends(), held.size, entryNames()];
+  let end!: ReturnType<typeof beginRefundSend>;
+  await act(async () => { end = beginRefundSend(url, 'order-1', 'A', closing); });
+  await act(async () => closing.onClose.forEach(listener => listener()));
+  expect(state()).toEqual([['open 1, changed 0'], 1, [entryName(url, 'order-1')]]);
+  await runTimers(held);
+  expect(state()).toEqual([['open 0, changed 1'], 0, []]);
+  await act(async () => end('unknown'));
+  expect(state()).toEqual([['open 0, changed 1'], 0, []]);
 });
 
 it('h3: the hold is per order, not per item: the other item cannot be refunded either', async () => {
@@ -804,6 +877,18 @@ it('h6: the order cannot be read after the hold: Refund stays off and the page s
   await settle(refund, failed);
   expect([startButton()?.disabled, find('order-sheet-notice')]).toEqual([false, null]);
   await refundTheItemLeft();
+});
+
+it.each([[401, 'vendurepos.catalogue_notice.session_ended'], [403, 'vendurepos.order_history.forbidden']] as const)('h6: the store refuses the read after the hold (%i): Refund stays off and the page says why, not to check the connection', async (status, key) => {
+  const { refund, held } = await loseTheAnswer();
+  await signOutAndIn();
+  await settle(refund);
+  await runTimers(held);
+  await asked('order', 'refund', 'order', 'order');
+  const refused = store.asks[3];
+  await act(async () => refused.lose(status));
+  await settle(refund, refused);
+  expect([startButton()?.disabled, find('order-sheet-notice')?.textContent, find('order-sheet-retry')]).toEqual([true, englishT(key), null]);
 });
 
 it('h6: a read that fails without a refund before it, or with no order on the page, keeps its own text', async () => {

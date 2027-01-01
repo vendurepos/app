@@ -169,14 +169,15 @@ export function RefundSheet({ order, stale = false, session, cashierRef, cashier
     inFlight.current = true;
     setSending(true);
     let endSend: ReturnType<typeof beginRefundSend> | undefined;
-    let ending: RefundSendEnding = 'unchanged', answered = false;
+    let ending: RefundSendEnding = 'unchanged';
     try {
       const envelope = build();
       endSend = beginRefundSend(session.url, envelope.payload.orderId, envelope.payload.clientRefundId, refunds!);
       const wire = fresh ? await readWithTimeout((signal) => refundWire({ ...sessionContext(session), signal, capabilities }, envelope, units), new AbortController().signal) : undefined;
-      // From here an error can come after the request went out, so the order may have changed (#1474).
-      ending = 'changed';
-      const attempt = await sendTillRefund(refunds!, storeRefundTransport(session, units), envelope, wire, {
+      const store = storeRefundTransport(session, units);
+      // Once the request is out, an error does not say what the store did (#1504).
+      const transport: typeof store = { send: (batch) => { ending = 'unknown'; return store.send(batch); } };
+      const attempt = await sendTillRefund(refunds!, transport, envelope, wire, {
         readVersion: async () => (await readCapabilities(session, vendureConnector))?.orderRefund,
         readRefund: async (payload) => {
           const held = await readWithTimeout((signal) => getVendureOrder({ ...sessionContext(session), signal }, payload.orderId), new AbortController().signal);
@@ -186,7 +187,6 @@ export function RefundSheet({ order, stale = false, session, cashierRef, cashier
         },
       }, openSessionId);
       const rejected = attempt.kind === 'answered' && attempt.outcome.kind === 'rejected';
-      answered = true;
       // A record that is still pending: the store may have saved the refund, or may still save it (#1482).
       ending = rejected || (attempt.kind === 'answered' && attempt.outcome.kind === 'applied') ? 'changed'
         : attempt.kind === 'answered' && attempt.record.status === 'pending' ? 'unknown' : 'unchanged';
@@ -201,7 +201,7 @@ export function RefundSheet({ order, stale = false, session, cashierRef, cashier
     } finally {
       inFlight.current = false;
       setSending(false);
-      endSend?.(ending, answered);
+      endSend?.(ending);
     }
   }
 

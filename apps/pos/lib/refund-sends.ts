@@ -41,9 +41,8 @@ export function endRefundHold(url: string, orderId: string, clientRefundId: stri
 /** `changed`: read the order again. `unchanged`: this send changed nothing. `unknown`: its answer was lost, so it stays open until the limit or `endRefundHold`. */
 export type RefundSendEnding = 'changed' | 'unchanged' | 'unknown';
 
-/** Counts a refund send as open; the returned function says, once, how it ended. `answered` is false when an error ended it before the store's answer
- * was known: that says nothing about an earlier send of the same refund, which then stays held. */
-export function beginRefundSend(url: string, orderId: string, clientRefundId: string, refunds: Pick<PosRefundCollection, 'onClose'>): (ending: RefundSendEnding, answered?: boolean) => void {
+/** Counts a refund send as open; the returned function says, once, how it ended. After `changed` the store's answer is known, so an earlier send of the same refund is not held any more. */
+export function beginRefundSend(url: string, orderId: string, clientRefundId: string, refunds: Pick<PosRefundCollection, 'onClose'>): (ending: RefundSendEnding) => void {
   const key = sendsKey(url, orderId), refund = JSON.stringify([url, orderId, clientRefundId]);
   let ended = false;
   let timer: ReturnType<typeof setTimeout> | undefined;
@@ -61,8 +60,8 @@ export function beginRefundSend(url: string, orderId: string, clientRefundId: st
     if (!ended) add(key, -1, changed);
     ended = true;
   };
-  return (ending, answered = true) => {
-    if (ending === 'changed' && answered) endRefundHold(url, orderId, clientRefundId);
+  return (ending) => {
+    if (ending === 'changed') endRefundHold(url, orderId, clientRefundId);
     if (ending !== 'unknown') return end(ending === 'changed' ? 1 : 0);
     if (ended) return;
     // Send again was lost too: one hold, from the last loss.
