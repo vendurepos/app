@@ -78,3 +78,11 @@ TallyUI's `vendureRefundable` counts a line's refundable quantity as its current
 - Storefront orders stay out until a ruling brings them in. Their payment handler, not the till, owns their refund.
 - No migration: the session attribution lives in `Refund.metadata`.
 - The till must compute `totalMinor` by the same line-share rule. TallyUI's `vendureRefundable` (`@tallyui/connector-vendure` 3.9.x) offers a per-unit `unitRefundWithTax`, and ADR-080 has the till sum `proratedUnitPriceWithTax`, so the till side changes in TallyUI before the app's refund flow ships; until then a whole-line refund of a line whose total is not a whole multiple of its unit price is refused `amount_mismatch`.
+
+## Amendment 2027-01-01: version 5, the refunds the till had seen (#1495)
+
+The till sends `seenRefundIds` from the order on its refund sheet. Under the order lock the store checks for a counted refund missing from that list before checking quantities. Refunds found in Stripe keep their own check (ADR 0015). An unseen refund stops any new payment with `refunds_changed`. If Stripe already paid this command in full, the store records it with its items. A partial payment stays held for a manager.
+
+Ids distinguish a failed refund from another for the same amount. They also cover free items and need no currency conversion.
+
+After 24 hours the plugin still records a lost Stripe refund without items. The same command then gets `refund_recorded`.

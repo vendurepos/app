@@ -21,7 +21,7 @@ type RefundCommand = OrderRefundEnvelope<Record<string, unknown>>;
  * Store forbidden too because the refund right is checked only before the Stripe look-up.
  * A copy that passed the check earlier would still pay. */
 const STORED_REFUSALS: ReadonlySet<string> = new Set([
-  'quantity_exceeds', 'amount_mismatch', 'nothing_to_refund', 'discount_unlinked', 'rounding_exceeds_rest',
+  'refunds_changed', 'quantity_exceeds', 'amount_mismatch', 'nothing_to_refund', 'discount_unlinked', 'rounding_exceeds_rest',
   'not_till_order', 'no_open_session', 'forbidden', 'found_refunds_unconfirmed', 'refund_approval_required', PLATFORM_ERROR_CODE,
 ]);
 

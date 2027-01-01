@@ -83,10 +83,12 @@ describe.each(['JPY', 'EUR'])('%s precision-2 approval gate', currency => {
     expect(result.serverRefs!.totalMinor).toBe(command.payload.totalMinor);
     return { orderId: result.serverRefs!.orderId, clientOrderId: command.payload.clientOrderId };
   }
-  async function refund({ registerId, sessionId }: Session, orderId: string, adjustmentMinor: number, destination: OrderRefundPayload['destination']) {
-    return (await applied(envelope('order.refund', { registerId, sessionId, orderId, clientRefundId: randomUUID(), createdAt: now(),
+  async function refund({ registerId, sessionId }: Session, orderId: string, adjustmentMinor: number, destination: OrderRefundPayload['destination'],
+    seenRefundIds: string[] = []) {
+    const payload = { registerId, sessionId, orderId, clientRefundId: randomUUID(), createdAt: now(),
       lines: [], shippingMinor: 0, adjustmentMinor, totalMinor: adjustmentMinor, destination, reason: 'Till refund',
-    } satisfies OrderRefundPayload, Math.max(...ORDER_REFUND_VERSIONS)))).refund!;
+    } satisfies OrderRefundPayload;
+    return (await applied(envelope('order.refund', { ...payload, seenRefundIds }, Math.max(...ORDER_REFUND_VERSIONS)))).refund!;
   }
 
   if (currency === 'JPY') {
@@ -114,7 +116,12 @@ describe.each(['JPY', 'EUR'])('%s precision-2 approval gate', currency => {
 
     it('A3 three refunds at a half-yen tie require approval against the exact variance', async () => {
       const session = await open(), order = await sale(session);
-      for (const amount of [17, 17, 16]) expect((await refund(session, order.orderId, amount, 'cash')).byMethod).toEqual({ cash: amount });
+      const seen: string[] = [];
+      for (const amount of [17, 17, 16]) {
+        const result = await refund(session, order.orderId, amount, 'cash', seen);
+        seen.push(...result.refunds.map(r => r.id));
+        expect(result.byMethod).toEqual({ cash: amount });
+      }
       expect(await expectedCash(session)).toBe(19950);
       const command = closure(session, 20000, [order.clientOrderId]);
       // The till's own gate would not have asked; the store errs towards asking at the tie.
