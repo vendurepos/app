@@ -1272,6 +1272,16 @@ it('h2e: a first send fails before it is sent: it holds nothing, and Refund is o
   expect([store.commands.length, store.itemsRefunded(), await records()]).toEqual([1, 1, ['applied']]);
 });
 
+it('h2e: a first send fails after the check and before it is sent: the page says the refund failed', async () => {
+  await start('EUR', true);
+  await settle();
+  next.notSent = true;
+  expect(await refundOne()).toEqual(first);
+  await until(() => expect(find('refund-message')?.textContent).toBe(englishT('vendurepos.refund_sheet.failed')));
+  await settle();
+  expect([next.notSent, store.commands, await records()]).toEqual([false, [], []]);
+});
+
 it('h2f: a send the limit has ended, whose answer is then lost, starts no new hold', async () => {
   const url = `https://${mintUuid()}.example.com`, held = holdReadTimeouts(SEND_END_AFTER_CLOSE_MS);
   const sends = await showSends(useRefundSends, [url, 'order-1']);
