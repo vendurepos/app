@@ -173,4 +173,21 @@ describe('Till clock at sale', () => {
     expect(await orders()).toBe(before + 1);
     expect((await readOrder(refs.orderId)).notes).toMatchObject([privateNote()]);
   });
+
+  it.each(['entry', 'plain'])('T12: a kept refusal is the same with and without the entry (%s first)', async first => {
+    const plain = sale();
+    plain.payload.lines[0].variantId = environment.encode(999999);
+    const withEntry = withMeta(plain);
+    const [initial, resend] = first === 'entry' ? [withEntry, plain] : [plain, withEntry];
+    const before = await orders();
+    const refusal = { status: 'rejected', error: { code: 'unknown_variant' } };
+
+    expect(await run(initial)).toMatchObject(refusal);
+    expect(await stored(plain.id)).toMatchObject({
+      status: 'rejected',
+      fingerprint: commandFingerprint(plain),
+    });
+    expect(await run({ ...resend, attempt: 2 })).toMatchObject(refusal);
+    expect(await orders()).toBe(before);
+  });
 });
