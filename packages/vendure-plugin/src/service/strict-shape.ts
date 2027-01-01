@@ -131,6 +131,13 @@ const REGISTER_PAYLOADS: Record<string, Fields> = {
 const METHOD_KINDS = since(1, 'cash external');
 const OPENING_FLOAT = since(4, 'countedMinor expectedMinor varianceMinor');
 
+const MAX_SEEN_REFUND_IDS = 1000;
+export function seenRefundIdsError(value: unknown): string | undefined {
+  if ((Array.isArray(value) && value.length > MAX_SEEN_REFUND_IDS) || refundIdsError(value)) {
+    return `seenRefundIds: expected an array of at most ${MAX_SEEN_REFUND_IDS} non-empty strings of at most 64 characters`;
+  }
+}
+
 export function refundIdsError(value: unknown): string | undefined {
   if (!Array.isArray(value) || !value.every(id => typeof id === 'string' && id.length > 0 && id.length <= 64 && !id.includes('\u0000'))) {
     return 'refundIds: expected an array of non-empty strings of at most 64 characters';

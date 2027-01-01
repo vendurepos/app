@@ -133,7 +133,7 @@ describe('order.refund v1', () => {
   }
   // No order in this file has a card at Stripe, so stored refusals are released at once.
   const storedRefusals = new Set([
-    'quantity_exceeds', 'amount_mismatch', 'nothing_to_refund', 'discount_unlinked', 'rounding_exceeds_rest',
+    'refunds_changed', 'quantity_exceeds', 'amount_mismatch', 'nothing_to_refund', 'discount_unlinked', 'rounding_exceeds_rest',
     'not_till_order', 'no_open_session', 'forbidden', 'found_refunds_unconfirmed', 'platform_error',
   ]);
   async function refused(command: RefundCommand, orderId: string, code: string, message: string, data?: Record<string, unknown>, token = refunder) {
@@ -595,8 +595,8 @@ describe('order.refund v1', () => {
     await refused(refundFor(order, session, { lines, totalMinor: server + 1 }), order.id, 'amount_mismatch',
       `Refund total ${server + 1} does not match the server's ${server}`, { expectedMinor: server + 1, serverMinor: server });
     await refused(refundFor(order, session, { lines: [], shippingMinor: 0, adjustmentMinor: 0 }), order.id, 'nothing_to_refund', 'Nothing to refund');
-    await refused({ ...refundFor(order, session, { lines }), version: 5 }, order.id, 'unsupported_version',
-      'order.refund version 5 is not supported; this server supports 1, 2, 3, 4', { orderRefund: 4 });
+    await refused({ ...refundFor(order, session, { lines }), version: 6 }, order.id, 'unsupported_version',
+      'order.refund version 6 is not supported; this server supports 1, 2, 3, 4, 5', { orderRefund: 5 });
   });
 
   it('a till sale an administrator cancelled is refused order_state, and a replay is refused the same', async () => {
@@ -734,48 +734,161 @@ describe('order.refund v1', () => {
     return { items, total };
   }
 
-  it('#1495: two tills read the order, one refunds an item, then the other refunds the same item from its old view: the store pays once', async () => {
+  const refundIds = (order: ReadOrder) => order.payments.flatMap(payment => payment.refunds.map(refund => refund.id));
+  function refundV5(order: ReadOrder, session: Awaited<ReturnType<typeof openSession>>, quantity = 1, before = 0) {
+    const orderLineId = order.lines[0].id;
+    const command = refundFor(order, session, { lines: [{ orderLineId, quantity, restock: true }], shippingMinor: 0 }, { [orderLineId]: before });
+    return { ...command, version: 5, payload: { ...command.payload, seenRefundIds: refundIds(order) } };
+  }
+  const changed = (id: string) => `Order ${id} has a refund that the till had not seen; nothing was refunded`;
+
+  it('#1495 row 1: two tills read the order, one refunds an item, then the other refunds the same item from its old view: the store pays once', async () => {
     const a = await openSession();
     const b = await openSession();
     const { order } = await sell(3);
     const line = order.lines[0];
-    const one = { lines: [{ orderLineId: line.id, quantity: 1, restock: true }], shippingMinor: 0 };
-    const first = await post({ ...refundFor(order, a, one), version: 4 });
-    const second = await post({ ...refundFor(order, b, one), version: 4 });
+    const first = await post(refundV5(order, a));
+    const second = await post(refundV5(order, b));
+    expect(second.error?.code).toBe('refunds_changed');
     const { items, total } = await refundedItemsAndTotal(order.id);
     const statuses = [first.status, second.status];
     expect({ items, total, statuses }).toEqual({ items: 1, total: line.proratedUnitPriceWithTax, statuses: ['applied', 'rejected'] });
   });
 
-  it('#1495: the same with both refunds sent at once: the store pays once', async () => {
+  it('#1495 row 2: the same with both refunds sent at once: the store pays once', async () => {
     const sessions = [await openSession(), await openSession()];
     const { order } = await sell(3);
     const line = order.lines[0];
-    const one = { lines: [{ orderLineId: line.id, quantity: 1, restock: true }], shippingMinor: 0 };
-    const results = await Promise.all(sessions.map(session => post({ ...refundFor(order, session, one), version: 4 })));
+    const results = await Promise.all(sessions.map(session => post(refundV5(order, session))));
+    expect(results.find(result => result.status === 'rejected')?.error?.code).toBe('refunds_changed');
     const { items, total } = await refundedItemsAndTotal(order.id);
     const statuses = results.map(result => result.status).sort();
     expect({ items, total, statuses }).toEqual({ items: 1, total: line.proratedUnitPriceWithTax, statuses: ['applied', 'rejected'] });
   });
 
-  it('#1495: a till that read the order after the first refund refunds the next item', async () => {
+  it('#1495 row 3: a till that read the order after the first refund refunds the next item', async () => {
     const a = await openSession();
     const b = await openSession();
     const { order } = await sell(3);
     const line = order.lines[0];
-    const one = { lines: [{ orderLineId: line.id, quantity: 1, restock: true }], shippingMinor: 0 };
-    const first = await post({ ...refundFor(order, a, one), version: 4 });
+    const first = await post(refundV5(order, a));
     const fresh = await readOrder(order.id);
-    const second = await post({ ...refundFor(fresh, b, one, { [line.id]: 1 }), version: 4 });
+    const second = await post(refundV5(fresh, b, 1, 1));
     const { items, total } = await refundedItemsAndTotal(order.id);
     const statuses = [first.status, second.status];
     expect({ items, total, statuses }).toEqual({ items: 2, total: 2 * line.proratedUnitPriceWithTax, statuses: ['applied', 'applied'] });
   });
 
-  it('/info advertises order.refund 1, 2, 3 and 4', async () => {
+  it('#1495 row 4: a new refund from the same till still has the old list', async () => {
+    const session = await openSession();
+    const { order } = await sell(3);
+    expect(await post(refundV5(order, session))).toMatchObject({ status: 'applied' });
+    await refused(refundV5(order, session), order.id, 'refunds_changed', changed(order.id));
+    expect(await refundedItemsAndTotal(order.id)).toEqual({ items: 1, total: 1000 });
+  });
+
+  it('#1495 row 5: the dashboard refunded a mug after the till read the order', async () => {
+    const { order } = await sell(3);
+    const command = refundV5(order, await openSession());
+    const { refundOrder } = await adminClient.query(parse(`mutation Refund($input: RefundOrderInput!) {
+      refundOrder(input: $input) { ... on Refund { total state } ... on ErrorResult { errorCode message } }
+    }`), { input: { paymentId: order.payments[0].id, amount: 1000, lines: [{ orderLineId: order.lines[0].id, quantity: 1 }],
+      shipping: 0, adjustment: 0, reason: 'Back office' } });
+    expect(refundOrder).toEqual({ total: 1000, state: 'Settled' });
+    await refused(command, order.id, 'refunds_changed', changed(order.id));
+    expect(await refundedItemsAndTotal(order.id)).toEqual({ items: 1, total: 1000 });
+  });
+
+  it('#1495 row 6: the same version 5 command is a duplicate', async () => {
+    const { order } = await sell(3);
+    const command = refundV5(order, await openSession());
+    const result = await post(command);
+    expect(result.status).toBe('applied');
+    expect(await post(command)).toEqual({ ...result, status: 'duplicate' });
+    expect(await refundedItemsAndTotal(order.id)).toEqual({ items: 1, total: 1000 });
+  });
+
+  it.each([
+    { row: 9, name: 'the refund the till saw has since failed', seen: true, marked: false },
+    { row: 10, name: 'an unseen failed refund without the mark is ignored', seen: false, marked: false },
+    { row: 11, name: 'an unseen failed refund marked as final still counts', seen: false, marked: true },
+  ])('#1495 row $row: $name', async ({ seen, marked }) => {
+    const { order } = await sell(3);
+    const first = await post(refundV5(order, await openSession()));
+    expect(first.status).toBe('applied');
+    const command = refundV5(seen ? await readOrder(order.id) : order, await openSession());
+    expect(command.payload.seenRefundIds).toEqual(seen ? [first.refund!.refunds[0].id] : []);
+    const refunds = connection.rawConnection.getRepository(Refund);
+    const id = environment.decode(first.refund!.refunds[0].id);
+    if (marked) {
+      const { metadata } = await refunds.findOneByOrFail({ id });
+      await refunds.update(id, { state: 'Failed', metadata: { ...metadata, tallyFailedObservedAt: new Date().toISOString() } as Refund['metadata'] });
+      await refused(command, order.id, 'refunds_changed', changed(order.id));
+      expect(await refundedItemsAndTotal(order.id)).toEqual({ items: 0, total: 0 });
+    } else {
+      await refunds.update(id, { state: 'Failed' });
+      expect(await post(command)).toMatchObject({ status: 'applied' });
+      expect(await refundedItemsAndTotal(order.id)).toEqual({ items: 1, total: 1000 });
+    }
+  });
+
+  it('#1495 row 13: refunds_changed comes before quantity_exceeds', async () => {
+    const { order } = await sell(2);
+    expect(await post(refundV5(order, await openSession()))).toMatchObject({ status: 'applied' });
+    await refused(refundV5(order, await openSession(), 2), order.id, 'refunds_changed', changed(order.id));
+    expect(await refundedItemsAndTotal(order.id)).toEqual({ items: 1, total: 1000 });
+  });
+
+  it('#1495 row 14: a missing or invalid seenRefundIds stores and pays nothing', async () => {
+    const { order } = await sell(2);
+    const session = await openSession();
+    const message = 'seenRefundIds: expected an array of at most 1000 non-empty strings of at most 64 characters';
+    const nul = ['a\u0000b'];
+    for (const seenRefundIds of [undefined, null, 'x', {}, [1], [''], ['x'.repeat(65)], nul, Array(1001).fill('x')]) {
+      const command = refundV5(order, session);
+      expect(await post({ ...command, payload: { ...command.payload, seenRefundIds } })).toEqual({
+        id: command.id, status: 'rejected', error: { code: 'invalid_payload',
+          message: seenRefundIds === nul ? 'payload.seenRefundIds.0: must not contain U+0000' : message },
+      });
+      expect(await connection.rawConnection.getRepository(TallyCommand).findOneBy({ id: command.id })).toBeNull();
+    }
+    expect(refundIds(await readOrder(order.id))).toEqual([]);
+  });
+
+  it('#1495 row 14b: 1000 entries can include repeated, unknown and undecodable ids', async () => {
+    const { order } = await sell(3);
+    const first = await post(refundV5(order, await openSession()));
+    expect(first.status).toBe('applied');
+    const command = refundV5(await readOrder(order.id), await openSession());
+    const id = first.refund!.refunds[0].id;
+    command.payload.seenRefundIds.push(id, environment.encode(2147483647), ...Array(997).fill('x'));
+    expect(command.payload.seenRefundIds).toHaveLength(1000);
+    expect(await post(command)).toMatchObject({ status: 'applied' });
+    expect(await refundedItemsAndTotal(order.id)).toEqual({ items: 2, total: 2000 });
+  });
+
+  it.each([1, 2, 3, 4])('#1495 row 15: paying twice from an old view is a known limit of an older till (v%i)', async version => {
+    const { order } = await sell(3);
+    const lines = [{ orderLineId: order.lines[0].id, quantity: 1, restock: true }];
+    for (const session of [await openSession(), await openSession()]) {
+      expect(await post({ ...refundFor(order, session, { lines, shippingMinor: 0 }), version })).toMatchObject({ status: 'applied' });
+    }
+    expect(await refundedItemsAndTotal(order.id)).toEqual({ items: 2, total: 2000 });
+  });
+
+  it.each([1, 4])('#1495 row 15b: seenRefundIds is unknown in version %i', async version => {
+    const { order } = await sell(2);
+    const command = { ...refundV5(order, await openSession()), version };
+    expect(await post(command)).toEqual({ id: command.id, status: 'rejected',
+      error: { code: 'invalid_payload', message: `seenRefundIds: unknown field for order.refund version ${version}` } });
+    expect(await connection.rawConnection.getRepository(TallyCommand).findOneBy({ id: command.id })).toBeNull();
+    expect(refundIds(await readOrder(order.id))).toEqual([]);
+  });
+
+  it('/info advertises order.refund 1, 2, 3, 4 and 5', async () => {
     const response = await fetch(`${base}/tally/v1/info`, { headers: headers(refunder) });
     expect(response.status).toBe(200);
-    expect((await response.json()).contracts['order.refund']).toEqual([1, 2, 3, 4]);
+    expect((await response.json()).contracts['order.refund']).toEqual([1, 2, 3, 4, 5]);
   });
 
   describe('refunds in register figures', () => {

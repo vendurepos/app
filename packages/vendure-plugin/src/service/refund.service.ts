@@ -27,7 +27,7 @@ import { RefundRefusals } from './refund-refusals';
 import { RegisterService } from './register.service';
 import { REFUND_DISCOUNT_UNLINKED_MESSAGE, REFUND_ROUNDING_EXCEEDS_MESSAGE, cashRoundingForRefund, cashRoundingRefusal, lineTotalsForRefund, roundingForRefund, roundingReturned, saleCashRoundingMinor } from './refund-line-totals';
 import { jsonbOf } from './sql-json';
-import { refundEnvelopeStrictErrors } from './strict-shape';
+import { refundEnvelopeStrictErrors, seenRefundIdsError } from './strict-shape';
 import { isTallyStripePayment } from './stripe-marker';
 import type { StripeRefund } from './stripe-terminal-client';
 
@@ -56,10 +56,17 @@ export class RefundService {
     if (refusal) return refusal;
     let cashierCheckId: string | undefined;
     let foundRefundsMinor: number | undefined;
+    let seenRefundIds: string[] | undefined;
     if (version >= 3) {
       const { cashierCheckId: checkId, ...rest } = command.payload;
       const confirmed = version >= 4 ? rest.foundRefundsMinor : undefined;
       if (version >= 4) delete rest.foundRefundsMinor;
+      if (version >= 5) {
+        const error = seenRefundIdsError(rest.seenRefundIds);
+        if (error) return refuse(id, 'invalid_payload', error);
+        seenRefundIds = rest.seenRefundIds as string[];
+        delete rest.seenRefundIds;
+      }
       const shape = refundPayloadErrors(rest, version);
       if (shape.length) return refuse(id, 'invalid_payload', shape.join('; '));
       if (checkId !== undefined && (typeof checkId !== 'string' || checkId.length < 1 || checkId.length > CASHIER_CHECK_ID_MAX_LENGTH)) {
@@ -267,6 +274,13 @@ export class RefundService {
         }
         // ADR 0010 d4: a marked-failed refund's lines stay refunded.
         const previous = payments.flatMap(payment => payment.refunds).filter(refund => refund.state !== 'Failed' || isMarkedFailed(refund));
+        const seen = seenRefundIds && new Set(seenRefundIds.map(id => String(this.orders.decodeId(id))));
+        const unseen = seen !== undefined && previous.some(refund => !foundAtStripe(refund) && !seen.has(String(refund.id)));
+        if (unseen) {
+          const changed = await unlessHeld(new Unstored(refuse(id, 'refunds_changed',
+            `Order ${payload.orderId} has a refund that the till had not seen; nothing was refunded`)));
+          if (!found.size) throw changed;
+        }
         const returned = roundingReturned(payments.flatMap(payment => payment.refunds));
         const items = await refundableLines(this.connection, tx, order.id, order.lines, payments.flatMap(payment => payment.refunds));
         const counted = { lines: items, surcharges: order.surcharges, customFields: order.customFields };
@@ -361,7 +375,7 @@ export class RefundService {
         }
         const overfull = plan.some(({ payment, share }) => found.has(payment.id) && share > remainderOf(payment, false));
         // #1327: what Stripe holds does not fit this refund, so nothing more is paid.
-        if (left !== 0 || overfull) throw held();
+        if (left !== 0 || overfull || (unseen && plan.some(({ payment }) => !found.has(payment.id)))) throw held();
         if (payload.destination === 'cash') {
           const payment = plan.find(({ payment }) => isTallyStripePayment(payment))?.payment;
           if (payment) throw new Unstored(refuse(id, 'invalid_payload',
