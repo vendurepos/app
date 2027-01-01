@@ -129,3 +129,18 @@ it('clears the unread removal error when the saved-address read answers with no 
   act(() => render());
   expect(element('customer-sheet-error')).toBeNull();
 });
+
+it('says the store keeps extra address fields only when it does', () => {
+  vi.mocked(useCustomerAddresses).mockReturnValue({ stored: null, inVendure: true });
+  act(() => render());
+  expect(element('customer-sheet-address-vendure')?.textContent).toBe('This store keeps extra address fields. Edit addresses in Vendure.');
+  expect(element('customer-sheet-address-unread')).toBeNull();
+});
+
+it("says the addresses couldn't be read when they couldn't", () => {
+  vi.mocked(useCustomerAddresses).mockReturnValue({ stored: null, unread: true });
+  act(() => render());
+  expect(element('customer-sheet-address-unread')?.textContent)
+    .toBe("The addresses couldn't be read, so they can't be edited now. Check the connection, then close this customer and open it again.");
+  expect(element('customer-sheet-address-vendure')).toBeNull();
+});

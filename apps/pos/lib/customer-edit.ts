@@ -59,7 +59,7 @@ export function customerSaveError(error: unknown, t: AppT): string {
   return t('vendurepos.customer_edit.save_failed_retry');
 }
 // The parts connector-vendure's toVendureAddressInput writes. Vendure keeps no address email, and its Address custom
-// fields are not among them (a store that has any edits addresses in Vendure, see addressEditorAllowed).
+// fields are not among them (a store that has any edits addresses in Vendure, see useCustomerAddresses).
 export const ADDRESS_PARTS = ['firstName', 'lastName', 'company', 'address1', 'address2', 'city', 'state', 'postcode', 'country', 'phone'] as const;
 type AddressPatch = Pick<CustomerPatch, 'billing' | 'shipping'>;
 const sameAddress = (a?: CustomerAddress, b?: CustomerAddress) => ADDRESS_PARTS.every(part => (a?.[part] ?? '') === (b?.[part] ?? ''));
@@ -107,13 +107,6 @@ export const ADDRESS_FIELDS_QUERY = 'query AddressCustomFields { globalSettings 
 export async function readAddressCustomFields(context: SyncContext): Promise<string[]> {
   return (await adminRead(context, ADDRESS_FIELDS_QUERY)).globalSettings.serverConfig.customFieldConfig.Address.map((field: { name: string }) => field.name);
 }
-/**
- * connector-vendure writes an address that is both default billing and shipping as a new address from its 9 inputs, so
- * the old address's custom fields would be lost: a store with any Address custom field, or whose config can't be read, gets no editor.
- */
-export function addressEditorAllowed(read: Promise<string[]>): Promise<boolean> {
-  return read.then(fields => fields.length === 0, () => false);
-}
 const addressFieldReads = new WeakMap<Session, Promise<string[]>>();
 /** Read once per session; a failed read is dropped, so the next sheet asks again. Shared, so only the time limit ends it, never one sheet closing. */
 function sessionAddressFields(session: Session, context: SyncContext): Promise<string[]> {
@@ -124,8 +117,8 @@ function sessionAddressFields(session: Session, context: SyncContext): Promise<s
   }
   return read;
 }
-export type CustomerAddressSource = { stored: AddressEditorValue | null; countries?: AddressFieldsProps['countries']; inVendure?: boolean };
-/** Read when the sheet opens: stored is null until the read answers and when it fails, so no address is written unseen. */
+export type CustomerAddressSource = { stored: AddressEditorValue | null; countries?: AddressFieldsProps['countries']; inVendure?: boolean; unread?: boolean };
+/** Read when the sheet opens: stored is null until the read answers and when it fails (unread), so no address is written unseen. */
 export function useCustomerAddresses(session: Session, open: boolean, customerId: string | null, version = 0): CustomerAddressSource {
   const [source, setSource] = useState<CustomerAddressSource>({ stored: null });
   useEffect(() => {
@@ -134,8 +127,11 @@ export function useCustomerAddresses(session: Session, open: boolean, customerId
     // Without the countries list the country is a text field.
     void Promise.all([customerId === null ? {} : readWithTimeout(signal => readCustomerAddresses({ ...context, signal }, customerId), controller.signal),
       readWithTimeout(signal => readCountries({ ...context, signal }), controller.signal).catch(() => undefined),
-      addressEditorAllowed(sessionAddressFields(session, context))])
-      .then(([stored, countries, allowed]) => { if (!cancelled) setSource(allowed ? { stored, countries } : { stored: null, inVendure: true }); }, () => {});
+      sessionAddressFields(session, context)])
+      // connector-vendure writes an address that is both default billing and shipping as a new address from its 9 inputs, so
+      // the old address's custom fields would be lost: a store with any Address custom field, or whose config can't be read, gets no editor.
+      .then(([stored, countries, fields]) => { if (!cancelled) setSource(fields.length === 0 ? { stored, countries } : { stored: null, inVendure: true }); },
+        () => { if (!cancelled) setSource({ stored: null, unread: true }); });
     return () => { cancelled = true; controller.abort(); };
   }, [session, open, customerId, version]);
   return source;
