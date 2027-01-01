@@ -333,7 +333,7 @@ it('explains a refused billing change after creating a customer with separate de
 });
 it('explains a refused list read after creating the customer and sends no address mutation', async () => {
   const stub = vi.fn<typeof fetch>()
-    .mockResolvedValueOnce(new Response(JSON.stringify({ data: { createCustomer: raw } })))
+    .mockResolvedValueOnce(new Response(JSON.stringify({ data: { createCustomer: { ...raw, id: 'created-7' } } })))
     .mockResolvedValueOnce(new Response(JSON.stringify({ errors: [{ message: 'Too busy' }] })));
   vi.stubGlobal('fetch', stub);
   const edited = { billing: { address1: '5 Mill Lane', country: 'GB' } };
@@ -341,6 +341,9 @@ it('explains a refused list read after creating the customer and sends no addres
   expect(stub).toHaveBeenCalledTimes(2);
   expect(JSON.parse(stub.mock.calls[0][1]!.body as string).query).toContain('createCustomer(');
   expect(JSON.parse(stub.mock.calls[1][1]!.body as string).query).toContain('query List');
+  expect(JSON.parse(stub.mock.calls[1][1]!.body as string).variables).toStrictEqual({
+    options: { filter: { id: { eq: 'created-7' } }, take: 1 },
+  });
 });
 it.each(refusals)('explains a %i on the only address after creating the customer', async (_, probe, reason) => {
   vi.stubGlobal('fetch', vi.fn<typeof fetch>()
