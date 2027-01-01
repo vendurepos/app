@@ -68,7 +68,7 @@ export function removeConfirmText(address: SavedAddress, all: SavedAddress[], cu
 }
 
 /** Removes one saved address in Vendure; never throws and never queues. */
-export async function removeCustomerAddress(context: SyncContext, addressId: string, t: AppT): Promise<{ ok: true } | { error: string }> {
+export async function removeCustomerAddress(context: SyncContext, addressId: string, t: AppT): Promise<{ ok: true } | { error: string; unclear?: true }> {
   try {
     const response = await fetch(`${context.baseUrl}/admin-api`, {
       method: 'POST', headers: { 'Content-Type': 'application/json', ...context.headers },
@@ -84,9 +84,11 @@ export async function removeCustomerAddress(context: SyncContext, addressId: str
     if (errors?.some(error => error.extensions?.code === 'ENTITY_NOT_FOUND')) return { ok: true };
     if (errors?.length) return { error: t('vendurepos.customer_address_remove.failed_detail', { message: errors[0].message }) };
     if (response.ok && body.data?.deleteCustomerAddress?.success === true) return { ok: true };
+    if (response.status >= 500 || response.status === 408 || (response.ok && body.data?.deleteCustomerAddress?.success === undefined))
+      return { error: t('vendurepos.customer_address_remove.unreached'), unclear: true };
     return { error: t('vendurepos.customer_address_remove.failed_retry') };
   } catch {
-    return { error: t('vendurepos.customer_address_remove.unreached') };
+    return { error: t('vendurepos.customer_address_remove.unreached'), unclear: true };
   }
 }
 

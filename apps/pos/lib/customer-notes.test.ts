@@ -3,10 +3,10 @@ import type { SyncContext } from '@tallyui/core';
 import { act, createElement, type ReactNode } from 'react';
 // @ts-expect-error The app has react-dom but not @types/react-dom.
 import { createRoot } from 'react-dom/client';
-import { afterEach, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import {
   ADD_CUSTOMER_NOTE_MUTATION, addCustomerNote, customerNoteErrorText, CUSTOMER_NOTE_OPTIONS,
-  CUSTOMER_NOTES_QUERY, listCustomerNotes, useCustomerNotes,
+  CUSTOMER_NOTE_TIMEOUT_MS, CUSTOMER_NOTES_QUERY, listCustomerNotes, useCustomerNotes,
 } from './customer-notes';
 import { englishT } from './__fixtures__/app-t-en';
 import { CUSTOMER_ACCOUNT_QUERY } from './customer-account';
@@ -18,12 +18,13 @@ import type { Session } from './session';
 // The customer sheet's parts, for the tests that render the customer sheet: what the note box and its button were last given. A disabled button does nothing.
 let typeNote: (text: string) => void;
 let typedNote: string;
+let editable: boolean | undefined;
 let pressAdd: () => void;
 vi.mock('react-native', () => ({
   ScrollView: ({ children }: { children: ReactNode }) => children,
   Pressable: ({ children }: { children: ReactNode }) => children,
-  TextInput: (props: { testID: string; value: string; onChangeText(text: string): void }) => {
-    if (props.testID === 'customer-sheet-note-input') { typeNote = props.onChangeText; typedNote = props.value; }
+  TextInput: (props: { testID: string; value: string; editable?: boolean; onChangeText(text: string): void }) => {
+    if (props.testID === 'customer-sheet-note-input') { typeNote = props.onChangeText; typedNote = props.value; editable = props.editable; }
     return null;
   },
 }));
@@ -167,7 +168,9 @@ function startSilentStore() {
   root = createRoot(page);
 }
 afterEach(() => { if (root) act(() => root!.unmount()); root = undefined; vi.useRealTimers(); });
-const storeA = { url: 'https://a.test', token: 'a' } as Session, storeB = { url: 'https://b.test', token: 'b' } as Session;
+let storeA: Session;
+beforeEach(() => { storeA = { url: 'https://a.test', token: 'a' } as Session; });
+const storeB = { url: 'https://b.test', token: 'b' } as Session;
 let shown: ReturnType<typeof useCustomerNotes>;
 function Probe({ session, id }: { session: Session; id: string | null }) { shown = useCustomerNotes(session, id); return null; }
 const show = (session: Session, id: string | null) => step(() => root!.render(createElement(Probe, { session, id })));
@@ -335,13 +338,24 @@ it('a saved second try ends the doubt: the same text refused later is not saved 
   expect(page.textContent).not.toContain(UNKNOWN);
 });
 
-it('closing the sheet ends the doubt: the same text refused after opening again is not saved (#1508)', async () => {
+it('after reopening, only the lost text shows a warning before Add note and after a refusal (#1513)', async () => {
   await openSheetAndLoseNote();
   await showSheet(false);
   await showSheet(true);
-  await (await sendNote('Oat milk')).answer(failedAnswer);
-  expect(page.textContent).toContain(FAILED);
+  expect(typedNote).toBe('');
   expect(page.textContent).not.toContain(UNKNOWN);
+  expect(page.textContent).not.toContain(FAILED);
+  expect(page.textContent).not.toContain(FORBIDDEN);
+  await step(() => typeNote('Oat milk'));
+  expect(page.textContent).toContain(UNKNOWN);
+  expect(sent(ADD_CUSTOMER_NOTE_MUTATION)).toHaveLength(1);
+  await step(() => typeNote('Soy milk'));
+  expect(page.textContent).not.toContain(UNKNOWN);
+  expect(page.textContent).not.toContain(FAILED);
+  expect(page.textContent).not.toContain(FORBIDDEN);
+  await (await sendNote('Oat milk')).answer(failedAnswer);
+  expect(page.textContent).toContain(UNKNOWN);
+  expect(page.textContent).not.toContain(FAILED);
 });
 
 it('the hook: a reload after a failed read is reading again, then gives what the new read gives (#1508)', async () => {
@@ -403,7 +417,7 @@ it('a 401 whose body never ends is failed after the limit, since the status says
   expect(result).toEqual({ error: 'failed' });
 });
 
-it('an answer in time, whatever it is, leaves no timer behind (#1513)', async () => {
+it('every answer in time ends the request and clears the timer, even a 403 whose body never ends (#1513)', async () => {
   startSilentStore();
   const answers: [(call: Call) => Promise<void>, unknown][] = [
     [call => call.answer(savedAnswer), { ok: true }],
@@ -417,7 +431,7 @@ it('an answer in time, whatever it is, leaves no timer behind (#1513)', async ()
     await end(calls[index]);
     expect(await result).toEqual(expected);
     expect(vi.getTimerCount()).toBe(0);
-    expect(calls[index].signal?.aborted).toBe(false);
+    expect(calls[index].signal?.aborted).toBe(true);
   }
 });
 
@@ -456,17 +470,134 @@ it('a lost note saved on a second try typed with a space at its end is no longer
   expect(page.textContent).not.toContain(UNKNOWN);
 });
 
-it('an answer lost after the sheet was closed and opened again leaves no doubt in the new sheet (#1513)', async () => {
+it('after reopening, the same text shows a warning while the first send is pending and after it is lost (#1513)', async () => {
   startSilentStore();
   await showSheet(true);
   const late = await sendNote('Oat milk');
   await showSheet(false);
   await showSheet(true);
+  await step(() => typeNote('Oat milk'));
+  expect(page.textContent).toContain(UNKNOWN);
   await late.lose();
+  expect(page.textContent).toContain(UNKNOWN);
+});
+
+it('a late refusal clears the warning after reopening and a second refusal shows the failure (#1513)', async () => {
+  startSilentStore();
+  await showSheet(true);
+  const late = await sendNote('Oat milk');
+  await showSheet(false);
+  await showSheet(true);
+  await step(() => typeNote('Oat milk'));
+  expect(page.textContent).toContain(UNKNOWN);
+  await late.answer(failedAnswer);
   expect(page.textContent).not.toContain(UNKNOWN);
+  expect(page.textContent).not.toContain(FAILED);
   await (await sendNote('Oat milk')).answer(failedAnswer);
   expect(page.textContent).toContain(FAILED);
   expect(page.textContent).not.toContain(UNKNOWN);
+});
+
+it('a late success clears the warning after reopening and leaves the typed text alone (#1513)', async () => {
+  startSilentStore();
+  await showSheet(true);
+  const late = await sendNote('Oat milk');
+  await showSheet(false);
+  await showSheet(true);
+  await sent(CUSTOMER_NOTES_QUERY)[1].answer(notesAnswer());
+  await step(() => typeNote('Oat milk'));
+  expect(page.textContent).toContain(UNKNOWN);
+  expect(page.textContent).not.toContain('Oat milk');
+  expect(sent(CUSTOMER_NOTES_QUERY)).toHaveLength(2);
+  await late.answer(savedAnswer);
+  expect(typedNote).toBe('Oat milk');
+  expect(page.textContent).not.toContain(UNKNOWN);
+  expect(sent(CUSTOMER_NOTES_QUERY)).toHaveLength(3);
+  await sent(CUSTOMER_NOTES_QUERY)[2].answer(notesAnswer('Oat milk'));
+  expect(page.textContent).toContain('Oat milk');
+});
+
+it('a late answer while the sheet is closed sends no notes query (#1513)', async () => {
+  startSilentStore();
+  await showSheet(true);
+  const late = await sendNote('Oat milk');
+  await showSheet(false);
+  expect(sent(CUSTOMER_NOTES_QUERY)).toHaveLength(1);
+  await late.answer(savedAnswer);
+  expect(sent(CUSTOMER_NOTES_QUERY)).toHaveLength(1);
+});
+
+it('when two sends overlap, a refusal of the first leaves the lost second send in doubt (#1513)', async () => {
+  startSilentStore();
+  await showSheet(true);
+  const first = await sendNote('Oat milk');
+  await showSheet(false);
+  await showSheet(true);
+  const second = await sendNote('Oat milk');
+  await first.answer(failedAnswer);
+  expect(page.textContent).not.toContain(UNKNOWN);
+  await second.lose();
+  expect(page.textContent).toContain(UNKNOWN);
+  expect(page.textContent).not.toContain(FAILED);
+});
+
+it('when the second send is saved before the first is lost, typing the text again shows the warning (#1513)', async () => {
+  startSilentStore();
+  await showSheet(true);
+  const first = await sendNote('Oat milk');
+  await showSheet(false);
+  await showSheet(true);
+  const second = await sendNote('Oat milk');
+  await second.answer(savedAnswer);
+  expect(typedNote).toBe('');
+  await first.lose();
+  await step(() => typeNote('Oat milk'));
+  expect(page.textContent).toContain(UNKNOWN);
+});
+
+it('the warning survives a remount only for the same customer and session (#1513)', async () => {
+  await openSheetAndLoseNote();
+  await step(() => root!.render(null));
+  await showSheet(true, { ...row, id: 'c2' });
+  await step(() => typeNote('Oat milk'));
+  expect(page.textContent).not.toContain(UNKNOWN);
+  await showSheet(true);
+  await step(() => typeNote('Oat milk'));
+  expect(page.textContent).toContain(UNKNOWN);
+  await showSheet(false);
+  storeA = { ...storeA };
+  await showSheet(true);
+  await step(() => typeNote('Oat milk'));
+  expect(page.textContent).not.toContain(UNKNOWN);
+});
+
+it.each(['saved', 'refused', 'lost'])('the box is locked during a send and editable again when the note is %s (#1513)', async outcome => {
+  startSilentStore();
+  await showSheet(true);
+  expect(editable).toBe(true);
+  const send = await sendNote('Oat milk');
+  expect(editable).toBe(false);
+  if (outcome === 'lost') await send.lose();
+  else await send.answer(outcome === 'saved' ? savedAnswer : failedAnswer);
+  expect(editable).toBe(true);
+});
+
+it('the first send reaching its limit does not enable Add note while a second send is pending (#1513)', async () => {
+  startSilentStore();
+  await showSheet(true);
+  const first = await sendNote('Oat milk');
+  await showSheet(false);
+  await showSheet(true);
+  await step(() => {}, 1_000);
+  const second = await sendNote('Oat milk');
+  await step(() => {}, CUSTOMER_NOTE_TIMEOUT_MS - 1_000);
+  expect(first.signal?.aborted).toBe(true);
+  expect(second.signal?.aborted).toBe(false);
+  expect(page.textContent).not.toContain(UNKNOWN);
+  await step(() => pressAdd());
+  expect(sent(ADD_CUSTOMER_NOTE_MUTATION)).toHaveLength(2);
+  await second.answer(failedAnswer);
+  expect(page.textContent).toContain(UNKNOWN);
 });
 
 it('the sheet for a new customer reads no notes and says nothing about them (#1513)', async () => {

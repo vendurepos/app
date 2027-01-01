@@ -49,14 +49,16 @@ export function customerPatch(row: CustomerRow, values: CustomerFormValues, t: A
   }
   return patch;
 }
-export function customerSaveError(error: unknown, t: AppT): string {
+const clearlyRefused = (error: unknown) => error instanceof CustomerServiceError && error.code === 'server' &&
+  (error.message.startsWith('Vendure GraphQL error:') || (error.status !== undefined && error.status >= 400 && error.status < 500 && error.status !== 408));
+export function customerSaveError(error: unknown, t: AppT, parts = 1): string {
   if (error instanceof ConnectorUnauthorizedError) return error.status === 403 ? t('vendurepos.customer_edit.save_forbidden') : t('vendurepos.catalogue_notice.session_ended');
   if (error instanceof CustomerServiceError) {
     if (error.code === 'invalid') return error.message;
-    if (error.code === 'network') return t('vendurepos.customer_edit.offline');
-    if (error.code === 'server') return t('vendurepos.customer_edit.save_failed_detail', { message: error.message.replace(/^Vendure (?:GraphQL|API) error: /, '') });
+    const message = error.message.replace(/^Vendure (?:GraphQL|API) error: /, '');
+    if (clearlyRefused(error)) return parts > 1 ? t('vendurepos.customer_edit.save_failed_partly', { message }) : t('vendurepos.customer_edit.save_failed_detail', { message });
   }
-  return t('vendurepos.customer_edit.save_failed_retry');
+  return t('vendurepos.customer_edit.save_unknown');
 }
 // The parts connector-vendure's toVendureAddressInput writes. Vendure keeps no address email, and its Address custom
 // fields are not among them (a store that has any edits addresses in Vendure, see useCustomerAddresses).
@@ -142,7 +144,8 @@ async function addressesUnchanged(context: SyncContext, id: string, stored: Addr
   return fresh !== null && sameAddress(fresh.billing, stored.billing) && sameAddress(fresh.shipping, stored.shipping);
 }
 export async function saveCustomer(context: SyncContext, row: CustomerRow | null, values: CustomerFormValues, t: AppT,
-  addresses?: { stored: AddressEditorValue; edited: AddressEditorValue }): Promise<{ customer: Customer } | { error: string }> {
+  addresses?: { stored: AddressEditorValue; edited: AddressEditorValue }): Promise<{ customer: Customer } | { error: string; unclear?: true }> {
+  let parts = 1;
   try {
     const address = addresses ? addressPatch(addresses.stored, addresses.edited, t) : {};
     if ('error' in address) return address;
@@ -153,12 +156,19 @@ export async function saveCustomer(context: SyncContext, row: CustomerRow | null
       if (Object.keys(address).length === 0) return { customer };
       // createVendureCustomer writes no address, so the addresses follow through the connector's update.
       try { return { customer: await updateVendureCustomer(context, customer.id, address) }; }
-      catch (error) { return { error: `${t('vendurepos.customer_edit.address_after_create')} ${customerSaveError(error, t)}` }; }
+      catch (error) { return { unclear: true, error: Object.keys(address).length === 1 && (error instanceof ConnectorUnauthorizedError || clearlyRefused(error))
+        ? `${t('vendurepos.customer_edit.address_after_create')} ${customerSaveError(error, t)}` : t('vendurepos.customer_edit.address_unknown') }; }
     }
     const patch = customerPatch(row, values, t);
     if ('error' in patch) return patch;
+    parts = (Object.keys(patch).length ? 1 : 0) + Object.keys(address).length;
     if (Object.keys(patch).length + Object.keys(address).length === 0) return { error: t('vendurepos.customer_edit.nothing_to_save') };
     if (Object.keys(address).length && !(await addressesUnchanged(context, row.id, addresses!.stored))) return { error: t('vendurepos.customer_edit.address_stale') };
     return { customer: await updateVendureCustomer(context, row.id, { ...patch, ...address }) };
-  } catch (error) { return { error: customerSaveError(error, t) }; }
+  } catch (error) {
+    const message = customerSaveError(error, t, parts);
+    const clear = (error instanceof CustomerServiceError && error.code === 'invalid') ||
+      (parts === 1 && (error instanceof ConnectorUnauthorizedError || clearlyRefused(error)));
+    return clear ? { error: message } : { error: message, unclear: true };
+  }
 }

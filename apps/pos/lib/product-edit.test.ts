@@ -1,9 +1,10 @@
 import { afterEach, expect, it, vi } from 'vitest';
 import type { ProductEdit, SyncContext } from '@tallyui/core';
+import { englishT } from './__fixtures__/app-t-en';
 import type { PanelRow } from './product-rows';
 import type { Session } from './session';
 import { canEditCatalogue, catalogueEditable, checkStockEdit, productEditAdvertised, productEditCashier, productEditSheetAllowed, productEditTarget, productLevelTarget, refreshingProductEdit, saveStock, saveVariantUpdate,
-  stockTarget, variantUpdateInput } from './product-edit';
+  productEditText, stockTarget, variantUpdateInput } from './product-edit';
 
 afterEach(() => vi.unstubAllGlobals());
 const context = { baseUrl: 'https://store.test', headers: {} } as SyncContext;
@@ -236,6 +237,30 @@ it('saves one variant update and names a refusal', async () => {
   expect(await saveVariantUpdate(context, { id: '7', price: 950 })).toBe('failed');
 });
 
+it('asks the cashier to check the figure after an unclear change', () => {
+  expect(productEditText('unknown', englishT)).toBe("The store didn't answer clearly, so this change may already be saved. Check the figure in the list before you try again.");
+});
+
+it.each([
+  [200, '<html>ok</html>', 'unknown'],
+  [408, {}, 'unknown'],
+  [500, {}, 'unknown'],
+  [502, '<html>Proxy page</html>', 'unknown'],
+  [503, { errors: [{ message: 'Refused' }] }, 'failed'],
+  [408, { errors: [{ message: 'Refused' }] }, 'failed'],
+  [400, {}, 'failed'],
+  [429, '<html>Too many requests</html>', 'failed'],
+  [403, {}, 'forbidden'],
+])('answers an Admin API write %i %j with %j', async (status, body, expected) => {
+  vi.stubGlobal('fetch', vi.fn(async () => new Response(typeof body === 'string' ? body : JSON.stringify(body), { status })));
+  expect(await saveVariantUpdate(context, { id: '7', price: 950 })).toBe(expected);
+});
+
+it('reports an unclear Admin API write when the request loses its answer', async () => {
+  vi.stubGlobal('fetch', vi.fn().mockRejectedValue(new TypeError('Failed to fetch')));
+  expect(await saveVariantUpdate(context, { id: '7', price: 950 })).toBe('unknown');
+});
+
 it('saves stock as one compare-and-set POST on the plugin route', async () => {
   const fetch = vi.fn(async () => new Response(JSON.stringify({ saleable: 9, stockOnHand: 12 }), { status: 200 }));
   vi.stubGlobal('fetch', fetch);
@@ -250,15 +275,19 @@ it('saves stock as one compare-and-set POST on the plugin route', async () => {
 
 it.each([
   [200, { saleable: 9, stockOnHand: 9 }, null],
-  [200, '<html>ok</html>', 'failed'],
-  [200, { saleable: 8, stockOnHand: 8 }, 'failed'],
+  [200, '<html>ok</html>', 'unknown'],
+  [200, { saleable: 8, stockOnHand: 8 }, 'unknown'],
+  [200, {}, 'unknown'],
+  [408, {}, 'unknown'],
+  [408, { code: 'stock_busy' }, 'failed'],
+  [400, {}, 'failed'],
   [409, { code: 'stock_changed', message: 'x', saleable: 3 }, 'stock_changed'],
   [409, { code: 'stock_changed', message: 'x', saleable: 9 }, null],
   [404, { statusCode: 404, message: 'Cannot POST /tally/v1/variants/7/stock', error: 'Not Found' }, false],
   [404, 'Cannot POST /tally/v1/variants/7/stock', false],
   [404, { code: 'variant_not_found', message: 'x' }, 'failed'],
   [503, { code: 'stock_busy', message: 'x' }, 'failed'],
-  [503, { statusCode: 503, message: 'Service Unavailable' }, 'failed'],
+  [503, { statusCode: 503, message: 'Service Unavailable' }, 'unknown'],
   [409, { code: 'stock_level_not_single', message: 'x' }, 'failed'],
   [400, { code: 'invalid_payload', message: 'x' }, 'failed'],
   [403, { message: 'Forbidden' }, 'forbidden'],
@@ -268,7 +297,7 @@ it.each([
   expect(await saveStock(context, '7', '5', '9')).toBe(expected);
 });
 
-it('answers a failed stock route fetch with the save failure', async () => {
+it('reports an unclear save when the stock route fetch fails', async () => {
   vi.stubGlobal('fetch', vi.fn(async () => { throw new Error('offline'); }));
-  expect(await saveStock(context, '7', '5', '9')).toBe('failed');
+  expect(await saveStock(context, '7', '5', '9')).toBe('unknown');
 });
