@@ -363,11 +363,11 @@ it('a slow store keeps its customer buttons: an answer after 11 seconds still co
 
 // app#1497: the address reads of the customer sheet.
 let addresses: ReturnType<typeof useCustomerAddresses>;
-function Sheet({ session, open, customerId }: { session: Session; open: boolean; customerId: string }) {
+function Sheet({ session, open, customerId }: { session: Session; open: boolean; customerId: string | null }) {
   addresses = useCustomerAddresses(session, open, customerId, 0);
   return null;
 }
-const sheet = (session: Session, open: boolean, customerId = row.id) => step(() => root!.render(createElement(Sheet, { session, open, customerId })));
+const sheet = (session: Session, open: boolean, customerId: string | null = row.id) => step(() => root!.render(createElement(Sheet, { session, open, customerId })));
 const queryName = (call: Call) => call.query.match(/^\s*query (\w+)/)![1];
 const openQueries = (store: Session) => stillOpen(store).map(queryName).sort();
 const answerQuery = (store: Session, name: string, data: unknown) => stillOpen(store).find(call => queryName(call) === name)!.answer({ data });
@@ -420,6 +420,16 @@ it('address settings that cannot be read lock the addresses as unread, not as ke
   const store = newStore();
   await sheet(store, true);
   await answerSheet(store);
+  await failQuery(store, 'AddressCustomFields');
+  expect(addresses).toEqual({ stored: null, unread: true });
+});
+
+it('address settings that cannot be read lock the addresses of a new customer as unread too', async () => {
+  startSilentStore();
+  const store = newStore();
+  await sheet(store, true, null);
+  expect(openQueries(store)).toEqual(['AddressCustomFields', 'Countries']);
+  await answerQuery(store, 'Countries', { countries: { items: [] } });
   await failQuery(store, 'AddressCustomFields');
   expect(addresses).toEqual({ stored: null, unread: true });
 });

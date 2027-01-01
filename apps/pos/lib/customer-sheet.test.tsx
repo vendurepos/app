@@ -141,6 +141,6 @@ it("says the addresses couldn't be read when they couldn't", () => {
   vi.mocked(useCustomerAddresses).mockReturnValue({ stored: null, unread: true });
   act(() => render());
   expect(element('customer-sheet-address-unread')?.textContent)
-    .toBe("The addresses couldn't be read, so they can't be edited now. Check the connection, then close this customer and open it again.");
+    .toBe("Addresses can't be edited now, because the store didn't send what the till needs for that. Check the connection. Then save or close this customer and open it again.");
   expect(element('customer-sheet-address-vendure')).toBeNull();
 });
