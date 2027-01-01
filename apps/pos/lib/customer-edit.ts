@@ -162,6 +162,10 @@ export async function saveCustomer(context: SyncContext, row: CustomerRow | null
     const patch = customerPatch(row, values, t);
     if ('error' in patch) return patch;
     parts = (Object.keys(patch).length ? 1 : 0) + Object.keys(address).length;
+    // The connector creates a new address, then clears the default flag on the shared one.
+    // Stored addresses have no id, so we count equal addresses as shared.
+    const stored = addresses?.stored;
+    if (Object.keys(address).length && stored?.billing && stored.shipping && sameAddress(stored.billing, stored.shipping)) parts++;
     if (Object.keys(patch).length + Object.keys(address).length === 0) return { error: t('vendurepos.customer_edit.nothing_to_save') };
     if (Object.keys(address).length && !(await addressesUnchanged(context, row.id, addresses!.stored))) return { error: t('vendurepos.customer_edit.address_stale') };
     return { customer: await updateVendureCustomer(context, row.id, { ...patch, ...address }) };
