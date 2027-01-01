@@ -8,7 +8,7 @@ import { englishT, SESSION_ENDED_TEXT } from './__fixtures__/app-t-en';
 import type { AppT } from './app-strings';
 import type { CustomerRow } from './customer-list';
 import type { updateVendureCustomer } from '@tallyui/connector-vendure';
-import { ADDRESS_FIELDS_QUERY, addressEditorAllowed, addressEditorValue, addressPatch, readAddressCustomFields,
+import { ADDRESS_FIELDS_QUERY, addressEditorValue, addressPatch, readAddressCustomFields,
   customerAccess, customerFormValues, customerInput, customerPatch, customerSaveError, readCustomerAddresses, saveCustomer, useCustomerAccess, useCustomerAddresses } from './customer-edit';
 import type { Session } from './session';
 
@@ -239,20 +239,20 @@ it('follows billing for a shipping address shown as Same as billing, and refuses
 });
 
 const config = (Address: { name: string }[]) => new Response(JSON.stringify({ data: { globalSettings: { serverConfig: { customFieldConfig: { Address } } } } }));
-it('offers the address editor only on a store with no Address custom fields', async () => {
+it('reads the names of the Address custom fields', async () => {
   const fetchStub = vi.fn<typeof fetch>().mockResolvedValueOnce(config([{ name: 'gateCode' }])).mockResolvedValueOnce(config([]));
   vi.stubGlobal('fetch', fetchStub);
-  await expect(addressEditorAllowed(readAddressCustomFields(context))).resolves.toBe(false);
-  await expect(addressEditorAllowed(readAddressCustomFields(context))).resolves.toBe(true);
+  await expect(readAddressCustomFields(context)).resolves.toEqual(['gateCode']);
+  await expect(readAddressCustomFields(context)).resolves.toEqual([]);
   expect(fetchStub.mock.calls[0][0]).toBe('https://store.test/admin-api');
   expect(JSON.parse(fetchStub.mock.calls[0][1]!.body as string).query).toBe(ADDRESS_FIELDS_QUERY);
 });
-it('offers no address editor when the custom-field config read fails', async () => {
+it('the custom-field config read rejects on an HTTP error, a GraphQL error and no connection', async () => {
   vi.stubGlobal('fetch', vi.fn()
     .mockResolvedValueOnce(new Response('', { status: 500 }))
     .mockResolvedValueOnce(new Response(JSON.stringify({ errors: [{ message: 'Cannot query field' }] })))
     .mockRejectedValueOnce(new TypeError('Failed to fetch')));
-  for (let i = 0; i < 3; i++) await expect(addressEditorAllowed(readAddressCustomFields(context))).resolves.toBe(false);
+  for (const message of ['HTTP 500', 'Cannot query field', 'Failed to fetch']) await expect(readAddressCustomFields(context)).rejects.toThrow(message);
 });
 it('re-reads the addresses before an address write, and writes nothing when they changed or the read fails', async () => {
   const live = [billingRaw, shippingRaw];
@@ -363,11 +363,11 @@ it('a slow store keeps its customer buttons: an answer after 11 seconds still co
 
 // app#1497: the address reads of the customer sheet.
 let addresses: ReturnType<typeof useCustomerAddresses>;
-function Sheet({ session, open, customerId }: { session: Session; open: boolean; customerId: string }) {
+function Sheet({ session, open, customerId }: { session: Session; open: boolean; customerId: string | null }) {
   addresses = useCustomerAddresses(session, open, customerId, 0);
   return null;
 }
-const sheet = (session: Session, open: boolean, customerId = row.id) => step(() => root!.render(createElement(Sheet, { session, open, customerId })));
+const sheet = (session: Session, open: boolean, customerId: string | null = row.id) => step(() => root!.render(createElement(Sheet, { session, open, customerId })));
 const queryName = (call: Call) => call.query.match(/^\s*query (\w+)/)![1];
 const openQueries = (store: Session) => stillOpen(store).map(queryName).sort();
 const answerQuery = (store: Session, name: string, data: unknown) => stillOpen(store).find(call => queryName(call) === name)!.answer({ data });
@@ -409,4 +409,80 @@ it('the customer sheet reads, the shared one too, end after 10 seconds, and the 
   await answerSheet(store);
   await answerQuery(store, 'AddressCustomFields', noCustomFields);
   expect(addresses.countries).toEqual(germany);
+});
+
+// app#1502: a store that did not answer is not a store that keeps extra address fields.
+const failQuery = (store: Session, name: string) => stillOpen(store).find(call => queryName(call) === name)!.answer({ errors: [{ message: 'Refused' }] });
+const newStore = () => ({ url: 'https://unread.test', token: 's' }) as Session;
+
+it('address settings that cannot be read lock the addresses as unread, not as kept in Vendure', async () => {
+  startSilentStore();
+  const store = newStore();
+  await sheet(store, true);
+  await answerSheet(store);
+  await failQuery(store, 'AddressCustomFields');
+  expect(addresses).toEqual({ stored: null, unread: true });
+});
+
+it('address settings that cannot be read lock the addresses of a new customer as unread too', async () => {
+  startSilentStore();
+  const store = newStore();
+  await sheet(store, true, null);
+  expect(openQueries(store)).toEqual(['AddressCustomFields', 'Countries']);
+  await answerQuery(store, 'Countries', { countries: { items: [] } });
+  await failQuery(store, 'AddressCustomFields');
+  expect(addresses).toEqual({ stored: null, unread: true });
+});
+
+it('address settings with one field lock the addresses as kept in Vendure, not as unread', async () => {
+  startSilentStore();
+  const store = newStore();
+  await sheet(store, true);
+  await answerSheet(store);
+  await answerQuery(store, 'AddressCustomFields', { globalSettings: { serverConfig: { customFieldConfig: { Address: [{ name: 'gateCode' }] } } } });
+  expect(addresses).toEqual({ stored: null, inVendure: true });
+});
+
+it("a customer's addresses that cannot be read are unread", async () => {
+  startSilentStore();
+  const store = newStore();
+  await sheet(store, true);
+  await answerQuery(store, 'AddressCustomFields', noCustomFields);
+  await answerQuery(store, 'Countries', { countries: { items: [] } });
+  expect(addresses).toEqual({ stored: null });
+  await failQuery(store, 'List');
+  expect(addresses).toEqual({ stored: null, unread: true });
+});
+
+it('addresses are unread after ten seconds without an answer', async () => {
+  startSilentStore();
+  await sheet(newStore(), true);
+  await wait(9_999);
+  expect(addresses).toEqual({ stored: null });
+  await wait(1);
+  expect(addresses).toEqual({ stored: null, unread: true });
+});
+
+it('a sheet closed before its reads end says nothing about its addresses', async () => {
+  startSilentStore();
+  const store = newStore();
+  await sheet(store, true);
+  await wait(5_000);
+  await sheet(store, false);
+  expect(addresses).toEqual({ stored: null });
+  await wait(5_000);
+  expect(openQueries(store)).toEqual([]);
+  expect(addresses).toEqual({ stored: null });
+});
+
+it('the address editor still comes, without a list, when only the countries cannot be read', async () => {
+  startSilentStore();
+  const store = newStore();
+  await sheet(store, true);
+  await failQuery(store, 'Countries');
+  await answerQuery(store, 'List', { customers: { items: [{ ...raw, addresses: [billingRaw] }], totalItems: 1 } });
+  await answerQuery(store, 'AddressCustomFields', noCustomFields);
+  expect(addresses.stored?.billing?.city).toBe(billingRaw.city);
+  expect(addresses.countries).toBeUndefined();
+  expect(addresses.unread).toBeUndefined();
 });

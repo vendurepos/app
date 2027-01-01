@@ -14,7 +14,11 @@ export function RegisterSwitchRows({ session, store, held, onSwitched }: {
   const [listed, setListed] = useState<ListedRegister[]>([]);
   const [bound, setBound] = useState(() => boundRegisterId(defaultStore()));
   const [pickerOpen, setPickerOpen] = useState(false);
-  useEffect(() => { void fetchRegisters(session).then(setListed, () => {}); }, [session]);
+  useEffect(() => {
+    const controller = new AbortController(), { signal } = controller;
+    void fetchRegisters(session, signal).then((registers) => { if (!signal.aborted) setListed(registers); }, () => {});
+    return () => controller.abort();
+  }, [session]);
   const close = () => {
     setPickerOpen(false);
     setBound(boundRegisterId(defaultStore()));

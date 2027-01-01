@@ -117,6 +117,7 @@ export function CustomerSheet({ session, row, open, onClose, onSaved, onOpenOrde
       <CustomerForm values={values} onChangeField={(field, value) => { setValues(current => ({ ...current, [field]: value })); setError(null); }} showAddress={false}
         addresses={source.stored ? addressValue : undefined} onChangeAddresses={changeAddresses} countries={source.countries} billingEmail={false} />
       {source.inVendure && <Text testID="customer-sheet-address-vendure" className="px-4 text-sm text-muted-foreground">{t('vendurepos.customer_sheet.address_vendure')}</Text>}
+      {source.unread && <Text testID="customer-sheet-address-unread" className="px-4 text-sm text-muted-foreground">{t('vendurepos.customer_sheet.address_unread')}</Text>}
       {row !== null && canRemoveAddress && removable.length > 0 && <VStack testID="customer-sheet-saved-addresses" className="gap-1 px-4">
         {removable.map(a => <VStack key={a.id} className="gap-1">
           <HStack testID={`customer-sheet-address-${a.id}`} className="items-center justify-between">

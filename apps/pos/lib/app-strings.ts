@@ -563,6 +563,7 @@ export const APP_EN = {
   'vendurepos.customer_account.verified': 'Registered · email verified',
   'vendurepos.customer_account.unverified': 'Registered · not verified',
   'vendurepos.customer_sheet.address_vendure': 'This store keeps extra address fields. Edit addresses in Vendure.',
+  'vendurepos.customer_sheet.address_unread': "Addresses can't be edited now, because the store didn't send what the till needs for that. Check the connection. Then save or close this customer and open it again.",
   'vendurepos.customer_edit.email_required': "Enter the customer's email address.",
   'vendurepos.customer_edit.offline': 'The till is offline. Customers are saved straight to the store, so connect to add or change one.',
   'vendurepos.customer_edit.save_forbidden': "This till's role can't add or change the store's customers. Ask the store's admin to add the Create customer and Update customer permissions.",

@@ -18,13 +18,19 @@ export function RegisterChoiceSettings({ session, tillUpdatesPending }: { sessio
   const [refusal, setRefusal] = useState<string | null>(null);
   const read = useRef(() => {});
   useEffect(() => {
-    let live = true;
-    read.current = () => void fetchRegisters(session).then(
-      (registers) => { if (live) { setListed(registers); setFailed(false); } },
-      () => { if (live) setFailed(true); },
-    );
+    let controller = new AbortController();
+    // Each read ends the one before it, so an older list never replaces a newer one.
+    read.current = () => {
+      controller.abort();
+      controller = new AbortController();
+      const { signal } = controller;
+      void fetchRegisters(session, signal).then(
+        (registers) => { if (!signal.aborted) { setListed(registers); setFailed(false); } },
+        () => { if (!signal.aborted) setFailed(true); },
+      );
+    };
     read.current();
-    return () => { live = false; };
+    return () => controller.abort();
   }, [session]);
   // The till's own open or close may still be on its way when Settings mounts: read again each time one reaches the store.
   const previousPending = useRef(tillUpdatesPending);
