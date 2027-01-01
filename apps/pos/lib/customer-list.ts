@@ -135,7 +135,7 @@ export async function loadCustomerPage(session: Session, search: string, skip: n
 }
 
 export function useCustomerList(session: Session, open: boolean, search: string, t: AppT, sort = DEFAULT_CUSTOMER_SORT): {
-  customers: CustomerRow[]; totalItems: number; notice: OrderHistoryNotice | null; loading: boolean; loadMore(): void; reload(): void;
+  customers: CustomerRow[]; totalItems: number; notice: OrderHistoryNotice | null; loading: boolean; hasMore: boolean; loadMore(): void; reload(): void;
 } {
   const stableT = useStableT(t);
   const [customers, setCustomers] = useState<CustomerRow[]>([]);
@@ -143,6 +143,8 @@ export function useCustomerList(session: Session, open: boolean, search: string,
   const [notice, setNotice] = useState<OrderHistoryNotice | null>(null);
   const [loading, setLoading] = useState(false);
   const [attempt, setAttempt] = useState(0);
+  // The rows on screen may belong to the search before, so the next page would be added under the wrong list; Retry reads the first page again.
+  const [firstFailed, setFirstFailed] = useState(false);
   const counter = useRef(0), previous = useRef<unknown[]>([]), reading = useRef(new AbortController());
   const request = useCallback((skip: number) => {
     counter.current += 1;
@@ -157,7 +159,11 @@ export function useCustomerList(session: Session, open: boolean, search: string,
         setCustomers(rows => skip === 0 ? result.customers : [...rows, ...result.customers.filter(customer => !rows.some(row => row.id === customer.id))]);
         setTotalItems(result.totalItems);
         setNotice(null);
-      } else setNotice(result.notice);
+        if (skip === 0) setFirstFailed(false);
+      } else {
+        setNotice(result.notice);
+        if (skip === 0) setFirstFailed(true);
+      }
       setLoading(false);
     });
   }, [session, search, stableT, sort]);
@@ -173,8 +179,9 @@ export function useCustomerList(session: Session, open: boolean, search: string,
     else request(0);
     return () => { clearTimeout(timer); counter.current += 1; reading.current.abort(); };
   }, [open, session, attempt, sort, search, request]);
-  return { customers, totalItems, notice, loading,
-    loadMore: () => { if (open && !loading && customers.length < totalItems) request(customers.length); },
+  const hasMore = !firstFailed && customers.length < totalItems;
+  return { customers, totalItems, notice, loading, hasMore,
+    loadMore: () => { if (open && !loading && hasMore) request(customers.length); },
     reload: () => { if (open) setAttempt(value => value + 1); },
   };
 }

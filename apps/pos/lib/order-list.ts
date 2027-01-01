@@ -10,6 +10,7 @@ import { isoOrder, toOrderStatus } from './order-detail';
 import { sessionContext, type Session } from './session';
 import { sessionMoneyPrecision } from './store-money';
 import { tenderLabel } from './tender-label';
+import { readWithTimeout } from './use-sale-settings';
 import { useStableT } from './use-stable-t';
 
 // v2's table shows 20–25 rows before "load more"; Vendure allows up to 100.
@@ -75,9 +76,10 @@ export function groupOrdersByDay(rows: readonly OrderTableRow[], today: StoreDay
   }
   return groups;
 }
-export async function loadOrderPage(session: Session, query: OrderListQuery, timezone: string, skip: number, t: AppT): Promise<{ orders: VendureOrder[]; totalItems: number } | { notice: OrderHistoryNotice }> {
+/** One page, or the notice after READ_TIMEOUT_MS or at `unmount`; never throws. */
+export async function loadOrderPage(session: Session, query: OrderListQuery, timezone: string, skip: number, t: AppT, unmount = new AbortController().signal): Promise<{ orders: VendureOrder[]; totalItems: number } | { notice: OrderHistoryNotice }> {
   try {
-    const { items, totalItems } = await listVendureOrderDetails(sessionContext(session), orderListOptions(query, timezone, skip));
+    const { items, totalItems } = await readWithTimeout(signal => listVendureOrderDetails({ ...sessionContext(session), signal }, orderListOptions(query, timezone, skip)), unmount);
     const orders: VendureOrder[] = [];
     for (const item of items) {
       const iso = isoOrder(item, sessionMoneyPrecision(session));
@@ -89,7 +91,7 @@ export async function loadOrderPage(session: Session, query: OrderListQuery, tim
 }
 
 export function useOrderList(session: Session, open: boolean, query: OrderListQuery, timezone: string, t: AppT): {
-  orders: VendureOrder[]; totalItems: number; notice: OrderHistoryNotice | null; loading: boolean; loadMore(): void; reload(): void;
+  orders: VendureOrder[]; totalItems: number; notice: OrderHistoryNotice | null; loading: boolean; hasMore: boolean; loadMore(): void; reload(): void;
 } {
   const stableT = useStableT(t);
   const [orders, setOrders] = useState<VendureOrder[]>([]);
@@ -97,18 +99,27 @@ export function useOrderList(session: Session, open: boolean, query: OrderListQu
   const [notice, setNotice] = useState<OrderHistoryNotice | null>(null);
   const [loading, setLoading] = useState(false);
   const [attempt, setAttempt] = useState(0);
-  const counter = useRef(0), previous = useRef<unknown[]>([]);
+  // The rows on screen may belong to the search before, so the next page would be added under the wrong list; Retry reads the first page again.
+  const [firstFailed, setFirstFailed] = useState(false);
+  const counter = useRef(0), previous = useRef<unknown[]>([]), reading = useRef(new AbortController());
   const filters = JSON.stringify(query.filters), search = query.search;
   const request = useCallback((skip: number) => {
     const id = ++counter.current;
+    // Only the newest request's answer is wanted, so it ends the one before.
+    reading.current.abort();
+    reading.current = new AbortController();
     setLoading(true);
-    void loadOrderPage(session, { search, filters: JSON.parse(filters) }, timezone, skip, stableT).then(result => {
+    void loadOrderPage(session, { search, filters: JSON.parse(filters) }, timezone, skip, stableT, reading.current.signal).then(result => {
       if (id !== counter.current) return;
       if ('orders' in result) {
         setOrders(rows => skip === 0 ? result.orders : [...rows, ...result.orders.filter(order => !rows.some(row => row.id === order.id))]);
         setTotalItems(result.totalItems);
         setNotice(null);
-      } else setNotice(result.notice);
+        if (skip === 0) setFirstFailed(false);
+      } else {
+        setNotice(result.notice);
+        if (skip === 0) setFirstFailed(true);
+      }
       setLoading(false);
     });
   }, [session, search, filters, timezone, stableT]);
@@ -122,10 +133,11 @@ export function useOrderList(session: Session, open: boolean, query: OrderListQu
     let timer: ReturnType<typeof setTimeout> | undefined;
     if (debounce) timer = setTimeout(() => request(0), ORDER_SEARCH_DEBOUNCE_MS);
     else request(0);
-    return () => { clearTimeout(timer); counter.current++; };
+    return () => { clearTimeout(timer); counter.current++; reading.current.abort(); };
   }, [open, session, filters, timezone, attempt, search, request]);
-  return { orders, totalItems, notice, loading,
-    loadMore: () => { if (open && !loading && orders.length < totalItems) request(orders.length); },
+  const hasMore = !firstFailed && orders.length < totalItems;
+  return { orders, totalItems, notice, loading, hasMore,
+    loadMore: () => { if (open && !loading && hasMore) request(orders.length); },
     reload: () => { if (open) setAttempt(value => value + 1); },
   };
 }

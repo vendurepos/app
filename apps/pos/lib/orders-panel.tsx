@@ -48,7 +48,7 @@ export function OrdersPanel({ session, timezone, scope, onScopeChange, till, pay
   const registerOptions = useMemo(() => registerFilterOptions(registerId, registers, t), [registerId, registers, t]);
   const statusOptions = useMemo(() => orderStatusOptions(t), [t]);
   const query = useMemo<OrderListQuery>(() => ({ search, filters }), [search, filters]);
-  const { orders, totalItems, notice, loading, loadMore, reload } = useOrderList(session, scope === 'store', query, timezone, t);
+  const { orders, totalItems, notice, loading, hasMore, loadMore, reload } = useOrderList(session, scope === 'store', query, timezone, t);
   const rows = useMemo(() => orders.map(order => toOrderTableRow(order, timezone, t)), [orders, timezone, t]);
   const groups = groupOrdersByDay(rows, storeDayOf(new Date().toISOString(), timezone), t, locale);
   const discountsAreTaxedRows = useOptionalConnector()?.discountsAreTaxedRows === true;
@@ -154,7 +154,7 @@ export function OrdersPanel({ session, timezone, scope, onScopeChange, till, pay
                 <RefreshIcon size={16} />
               </IconButton>
             </HStack>
-            {orders.length < totalItems ? <Button testID="orders-more" variant="secondary" size="sm" disabled={loading} onPress={loadMore}>
+            {hasMore ? <Button testID="orders-more" variant="secondary" size="sm" disabled={loading} onPress={loadMore}>
               <Text>{t('vendurepos.orders.show_more')}</Text>
             </Button> : null}
           </HStack> : null}
