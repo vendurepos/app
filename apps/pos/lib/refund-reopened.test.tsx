@@ -1334,7 +1334,8 @@ it.each([['open', false], ['closed', true]])('h5: a refund that is not sent hold
   next.notSent = true;
   await deliver(store.asks[1]);
   await settle();
-  expect([next.notSent, startButton()?.disabled, held.size, entryNames()]).toEqual([false, false, 0, []]);
+  // With the collection closed, the check before the send fails, so sendTillRefund is never called.
+  expect([next.notSent, startButton()?.disabled, held.size, entryNames()]).toEqual([closed, false, 0, []]);
   expect([store.commands, store.kinds()]).toEqual([[], ['order', 'order', 'order']]);
 });
 
