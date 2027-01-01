@@ -875,3 +875,41 @@ it('d7: a draft well over the ¥666.10 left still names ¥666', async () => {
   expect(texts('refund-total')).toEqual(['Only ¥666 is left to refund at the till.']);
   expect(props['refund-submit'].disabled).toBe(true);
 });
+
+it.each([
+  ['¥667.00 left, ¥667.10 of shipping', () => yenLeft(66700, { shippingWithTax: 66710 }), '668', '¥666', '666'],
+  ['€3.00 left, €5.00 of shipping', () => ({ shippingWithTax: 500, payments: [{ ...euroOrder.payments![0], amount: 300 }] }), '6.00', '€3.00', '3.00'],
+] as const)('d8: %s: too much shipping names the money left, which the form then accepts (#1489)', async (_, changes, typed, named, fits) => {
+  await openForm(changes());
+  await act(async () => {
+    props['refund-shipping'].onChangeText(typed);
+    props['refund-reason'].onChangeText('Damaged');
+  });
+  expect(texts('refund-total')).toEqual([`Only ${named} is left to refund at the till.`]);
+  expect(props['refund-submit'].disabled).toBe(true);
+  await act(async () => { props['refund-shipping'].onChangeText(fits); });
+  expect(props['refund-submit'].disabled).toBe(false);
+});
+
+it('d9: with money enough for all of the shipping, too much shipping names the shipping left', async () => {
+  await openForm({ shippingWithTax: 500 });
+  await act(async () => {
+    props['refund-shipping'].onChangeText('6.00');
+    props['refund-reason'].onChangeText('Damaged');
+  });
+  expect(texts('refund-total')).toEqual(['Only €5.00 of shipping is left to refund.']);
+  expect(props['refund-submit'].disabled).toBe(true);
+});
+
+it('d10: less money than shipping, but a negative other amount makes all of the shipping fit: the shipping left is named (#1489)', async () => {
+  await openForm({ shippingWithTax: 500, payments: [{ ...euroOrder.payments![0], amount: 300 }] });
+  await act(async () => {
+    props['refund-shipping'].onChangeText('6.00');
+    props['refund-adjustment'].onChangeText('-3.00');
+    props['refund-reason'].onChangeText('Damaged');
+  });
+  expect(texts('refund-total')).toEqual(['Only €5.00 of shipping is left to refund.']);
+  expect(props['refund-submit'].disabled).toBe(true);
+  await act(async () => { props['refund-shipping'].onChangeText('5.00'); });
+  expect(props['refund-submit'].disabled).toBe(false);
+});
