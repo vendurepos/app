@@ -913,3 +913,14 @@ it('d10: less money than shipping, but a negative other amount makes all of the 
   await act(async () => { props['refund-shipping'].onChangeText('5.00'); });
   expect(props['refund-submit'].disabled).toBe(false);
 });
+
+it('d11: money enough for all of the shipping, used up by an item in the same refund: too much shipping names the shipping left (#1489)', async () => {
+  await openForm({ shippingWithTax: 500, payments: [{ ...euroOrder.payments![0], amount: 1000 }] });
+  await act(async () => {
+    props['refund-qty-L1'].onChangeText('1');
+    props['refund-shipping'].onChangeText('6.00');
+    props['refund-reason'].onChangeText('Damaged');
+  });
+  expect(texts('refund-total')).toEqual(['Only €5.00 of shipping is left to refund.']);
+  expect(props['refund-submit'].disabled).toBe(true);
+});

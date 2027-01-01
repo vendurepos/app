@@ -100,3 +100,42 @@ it('g3: cash taken with no session needs approval, asks no cash question and rec
     await store.close();
   }
 });
+
+it('g4: kept cash taken with no session is asked about through both register wrappers, and recorded as kept', async () => {
+  const store = await openOrderStore('tallyui_1493_host', 'web');
+  const drafts = orderDrafts(store.orders)!;
+  const actions = {
+    openSession: async () => ({ id: 'open' }), closeSession: async () => undefined,
+    returnEarlierCash: vi.fn(async () => 'recorded' as const),
+    earlierCashReturned: async () => false, sessionsOff: () => false,
+    holdClose: <T,>(run: () => Promise<T>) => run(),
+    noSessionCash: vi.fn(async () => 'named' as const),
+  };
+  // Wrapped as the till does: a wrapper that drops noSessionCash silently removes the question.
+  const { actions: earlierCash } = withCloserBlind(withSessionEpoch({ session: null, actions }, { url: 'https://shop.example.com' }), { close: (_, run) => run() });
+  let parked!: ReturnType<typeof useParkedSales>;
+  function Host() {
+    parked = useParkedSales(drafts, { cash: { earlierCash, orders: store.orders, currency: 'EUR' } });
+    return null;
+  }
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  const root = createRoot(document.createElement('div'));
+  try {
+    const id = 'draft-1';
+    const payment = { id: 'cash-1', method: 'cash', amountMinor: 500, tenderedMinor: 500, status: 'captured',
+      noSessionRegisterId: 'register-1', takenAt: '2026-12-17T10:00:00.000Z' };
+    const data = JSON.stringify({ id, currency: 'EUR', parkedBy: 'cashier', totalMinor: 952, payments: [payment] });
+    await drafts.insert({ id, data, customerName: '', itemCount: 1, total: 952, parkedAt: '2026-12-17T10:01:00.000Z' });
+    await act(async () => root.render(createElement(Host)));
+    expect(await parked.discardCash(id)).toEqual({ amountMinor: 500, alreadyGivenBackMinor: 0 });
+    const approval = { sessionId: 'open', approvedBy: 'manager' };
+    await act(async () => parked.discardWithApproval(id, { ...approval, cash: { answer: 'kept', amountMinor: 500 } }));
+    expect(actions.returnEarlierCash).not.toHaveBeenCalled();
+    const draft = await drafts.findOne(id).exec();
+    expect(discardedRecord(draft?.get('data'))).toMatchObject({ ...approval, cash: { givenBackMinor: 0, keptMinor: 500 } });
+  } finally {
+    await act(async () => root.unmount());
+    vi.unstubAllGlobals();
+    await store.close();
+  }
+});
