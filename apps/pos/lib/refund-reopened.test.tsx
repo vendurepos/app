@@ -77,7 +77,7 @@ function openStore(currency: 'EUR' | 'JPY', savesLater: boolean) {
   const asks: Ask[] = [], unexpected: string[] = [];
   const commands: { id: string; clientRefundId: string; quantity: number; command?: OrderRefundEnvelope }[] = [];
   const results = new Map<string, { status: string } & Record<string, unknown>>();
-  const itemsRefunded = () => refunds.reduce((sum, refund) => sum + refund.lines[0].quantity, 0);
+  const itemsRefunded = () => refunds.reduce((sum, refund) => sum + (refund.lines[0]?.quantity ?? 0), 0);
   const readOrder = () => ({ data: { order, tallyRefundItemsLeft: [{ orderLineId: 'L1', quantityLeft: 2 - itemsRefunded(), uncertain: false, quantity: 2,
     lineTotalWithTax: total, cancelled: 0, discountQuantity: 2, refundAsAmount: false }] } });
   function refund({ id, version, payload }: OrderRefundEnvelope) {
@@ -101,7 +101,10 @@ function openStore(currency: 'EUR' | 'JPY', savesLater: boolean) {
     results.set(id, { id, status: 'applied', refund: { totalMinor, byMethod: { cash: totalMinor }, refunds: [{ id: refundId, paymentId: 'p1', totalMinor, state: 'Settled' }] } });
     return { results: [results.get(id)] };
   }
-  return { asks, commands, unexpected, itemsRefunded, refund, kinds: () => asks.map(ask => ask.kind),
+  /** A refund of 3.00 made in Stripe's dashboard, as the store records it. */
+  const refundAtStripe = () => refunds.push({ id: `R${refunds.length + 1}`, total: 300, items: 0, shipping: 0, adjustment: 300, state: 'Settled',
+    reason: 'Refunded in Stripe', metadata: { tallyFoundAtStripe: NOW }, lines: [] });
+  return { asks, commands, unexpected, itemsRefunded, refund, refundAtStripe, kinds: () => asks.map(ask => ask.kind),
     async fetch(url: string, init: { body?: string } = {}): Promise<Response> {
       const body = JSON.parse(init.body ?? '{}');
       const ask = (kind: Ask['kind'], answer: () => object, now = true) => new Promise<Response>((resolve) => {
@@ -1509,6 +1512,161 @@ it.each([
     expect([store.itemsRefunded(), find('refund-message')?.textContent]).toEqual([2, REFUNDED]);
     expect((await records()).sort()).toEqual(['applied', 'rejected']);
   }
+});
+
+// #1527 F1 to F6: the order is read again and has a refund the cashier had not seen when typing the amounts.
+const CHANGED = 'This order was refunded after you opened it. Nothing was refunded now. Check what is left before you refund again.';
+const FORM = ['refund-qty-L1', 'refund-shipping', 'refund-adjustment', 'refund-reason'];
+const formValues = () => FORM.map(key => find<HTMLInputElement>(key)?.value);
+const typeOne = () => act(async () => { fields['refund-qty-L1']('1'); fields['refund-reason']('Damaged'); });
+const otherTillRefundsOne = () => store.refund({ id: 'other', payload: { totalMinor: 952, clientRefundId: 'other',
+  lines: [{ orderLineId: 'L1', quantity: 1 }] } } as OrderRefundEnvelope);
+/** The order is open at a version 5 store, with the empty refund form on it. */
+async function openTheForm() {
+  capabilities.orderRefund = 5;
+  await start('EUR', true);
+  await deliver(store.asks[0]);
+  expect(await press('refund-start')).toBe(true);
+}
+/** The other till refunds one item and the sheet reads the order again, without a send of its own. */
+async function readAgainAfterTheOtherTill() {
+  otherTillRefundsOne();
+  await act(async () => beginRefundSend(session.url, 'order-1', 'refund-1', refunds)('changed'));
+  await asked('order', 'order');
+  await settle();
+  expect([page, store.itemsRefunded()]).toEqual([{ left: 1, stale: false }, 1]);
+}
+
+it.each([['F1', 5], ['F2', 4]] as const)('#1527 %s: refused for another reason by a version %i store, and another till refunded in between: the form is cleared', async (row, version) => {
+  await openTheForm();
+  // Only after the start: the store of these tests has shipping to refund at version 5 only.
+  capabilities.orderRefund = version;
+  const typed = ['1', '1', '-1', 'Damaged'], wire = vi.spyOn(tillRefund, 'refundWire');
+  await act(async () => FORM.forEach((key, index) => fields[key](typed[index])));
+  expect(formValues()).toEqual(typed);
+  expect(await press('refund-submit')).toBe(true);
+  await asked('order', 'refund');
+  expect(wire.mock.calls[0][1].version).toBe(version);
+  const [sent] = store.commands, refused = store.asks[1];
+  otherTillRefundsOne();
+  await act(async () => refused.lose(200, { results: [{ id: sent.id, status: 'rejected', error: { code: 'no_open_session', message: 'No session' } }] }));
+  await asked('order', 'refund', 'order');
+  await settle(refused);
+  expect(page).toEqual({ left: 1, stale: false });
+  expect([formValues(), shown(), submitButton()?.disabled]).toEqual([['', '', '', ''], [CHANGED, undefined], true]);
+  expect([store.commands.length, store.itemsRefunded()]).toEqual([1, 1]);
+  if (row === 'F2') return;
+  await typeOne();
+  expect(await press('refund-submit')).toBe(true);
+  await settle(refused);
+  expect(store.commands).toHaveLength(2);
+  const second = store.commands[1];
+  expect(second.id).not.toBe(sent.id);
+  expect(second.clientRefundId).not.toBe(sent.clientRefundId);
+  expect(second.command).toMatchObject({ version: 5, payload: { seenRefundIds: ['R1'] } });
+  expect([store.itemsRefunded(), shown()]).toEqual([2, [REFUNDED, undefined]]);
+});
+
+it('#1527 F3: the order is read again without a send and has a new refund: the typed amounts are cleared', async () => {
+  await openTheForm();
+  await typeOne();
+  expect(formValues()).toEqual(['1', '', '', 'Damaged']);
+  await readAgainAfterTheOtherTill();
+  expect([formValues(), shown(), submitButton()?.disabled]).toEqual([['', '', '', ''], [CHANGED, undefined], true]);
+  expect(store.commands).toEqual([]);
+});
+
+it('#1527 F4: the same with nothing typed: no message, and amounts typed after it stay and are sent', async () => {
+  await openTheForm();
+  await readAgainAfterTheOtherTill();
+  expect([find('refund-form')?.textContent, find('refund-message')]).toEqual([expect.stringContaining('1 left to refund'), null]);
+  await typeOne();
+  expect([formValues(), find('refund-message')]).toEqual([['1', '', '', 'Damaged'], null]);
+  expect(await press('refund-submit')).toBe(true);
+  await settle();
+  expect(store.commands).toHaveLength(1);
+  expect(store.commands[0].command).toMatchObject({ version: 5, payload: { seenRefundIds: ['R1'] } });
+  expect([store.itemsRefunded(), shown()]).toEqual([2, [REFUNDED, undefined]]);
+});
+
+it('#1527 F5: a corrected amount waits for the cashier while the order gets a new refund: Cancel clears the form', async () => {
+  await openTheForm();
+  await typeOne();
+  expect(await press('refund-submit')).toBe(true);
+  await asked('order', 'refund');
+  const refused = store.asks[1];
+  otherTillRefundsOne();
+  await act(async () => refused.lose(200, { results: [{ id: store.commands[0].id, status: 'rejected',
+    error: { code: 'amount_mismatch', message: 'Other rounding', data: { expectedRoundingMinor: -2 } } }] }));
+  await asked('order', 'refund', 'order');
+  await settle(refused);
+  expect(page).toEqual({ left: 1, stale: false });
+  expect(find<HTMLButtonElement>('refund-correction-confirm')?.disabled).toBe(false);
+  expect(find('refund-message')?.textContent).toContain('The store worked out the cash rounding differently');
+  expect(await press('refund-correction-cancel')).toBe(true);
+  expect([find('refund-correction-confirm'), formValues(), shown()]).toEqual([null, ['', '', '', ''], [CHANGED, undefined]]);
+  expect([store.commands.length, store.itemsRefunded()]).toEqual([1, 1]);
+});
+
+it("#1527 F6: the refund's own answer was lost and the order gets a new refund: Send again and its text stay", async () => {
+  capabilities.orderRefund = 5;
+  const { refund, held } = await loseTheAnswer();
+  otherTillRefundsOne();
+  await runTimers(held);
+  await asked('order', 'refund', 'order');
+  await settle(refund);
+  expect(page).toEqual({ left: 1, stale: false });
+  expect([shown(), store.commands.length]).toEqual([[LOST, false], 1]);
+});
+
+const FOUND = '€3.00 of this sale was already refunded in Stripe. Refund another €9.52?';
+/** The store refuses the last command, because its cashier has not confirmed the refund found at Stripe. */
+const refuseOverStripe = (ask: Ask) => act(async () => ask.lose(200, { results: [{ id: store.commands.at(-1)!.id, status: 'rejected',
+  error: { code: 'found_refunds_unconfirmed', message: 'Confirm', data: { foundRefundsMinor: 300 } } }] }));
+
+it.each([['F7', false], ['F8', true]] as const)('#1527 %s: the store asks about a refund found at Stripe, then Cancel (another till refunded too: %s)', async (_, otherTill) => {
+  await openTheForm();
+  await typeOne();
+  expect(await press('refund-submit')).toBe(true);
+  await asked('order', 'refund');
+  const refused = store.asks[1];
+  store.refundAtStripe();
+  if (otherTill) otherTillRefundsOne();
+  await refuseOverStripe(refused);
+  await asked('order', 'refund', 'order');
+  await settle(refused);
+  expect(page).toEqual({ left: otherTill ? 1 : 2, stale: false });
+  expect([shown(), find<HTMLButtonElement>('refund-correction-confirm')?.disabled]).toEqual([[FOUND, undefined], false]);
+  expect(await press('refund-correction-cancel')).toBe(true);
+  expect([find('refund-correction-confirm'), store.commands.length]).toEqual([null, 1]);
+  if (otherTill) {
+    expect([formValues(), shown(), submitButton()?.disabled]).toEqual([['', '', '', ''], [CHANGED, undefined], true]);
+    return;
+  }
+  expect([formValues(), find('refund-message'), submitButton()?.disabled]).toEqual([['1', '', '', 'Damaged'], null, false]);
+  expect(await press('refund-submit')).toBe(true);
+  await asked('order', 'refund', 'order', 'refund');
+  const [sent, second] = store.commands;
+  expect(second.id).not.toBe(sent.id);
+  expect(second.clientRefundId).not.toBe(sent.clientRefundId);
+  expect(second.command!.payload).toEqual({ ...sent.command!.payload, clientRefundId: second.clientRefundId, createdAt: expect.any(String), seenRefundIds: ['R1'] });
+  expect(second.command!.payload).not.toHaveProperty('foundRefundsMinor');
+  // As the real store: it asks again until the cashier confirms.
+  await refuseOverStripe(store.asks[3]);
+  await settle(refused, store.asks[3]);
+  expect([shown(), store.commands.length]).toEqual([[FOUND, undefined], 2]);
+});
+
+it('#1527 F9: the order is read again without a send and has a refund found at Stripe: the typed amounts stay', async () => {
+  await openTheForm();
+  await typeOne();
+  store.refundAtStripe();
+  await act(async () => beginRefundSend(session.url, 'order-1', 'refund-1', refunds)('changed'));
+  await asked('order', 'order');
+  await settle();
+  expect(page).toEqual({ left: 2, stale: false });
+  expect([formValues(), find('refund-message'), submitButton()?.disabled]).toEqual([['1', '', '', 'Damaged'], null, false]);
+  expect(store.commands).toEqual([]);
 });
 
 it.each([['T12', false], ['T13', true]] as const)('#1495 %s: Send again repeats the offline command after a newer read (page reload %s)', async (_, reload) => {

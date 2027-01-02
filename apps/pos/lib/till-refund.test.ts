@@ -14,7 +14,7 @@ import type { AppT } from './app-strings';
 import { storeRefundTransport } from './store-wire';
 import {
   buildRefundEnvelope, confirmedRefund, correctedRefund, fetchTillDiscounts, heldRefund, pendingRefund, refundAnswer, refundCorrectionButtonText, refundCorrectionText,
-  draftTotalMinor, moneyElsewhereMinor, refundDoubt, refundDraftProblem, refundLimits, refundPayable,
+  draftTotalMinor, hasUnseenRefund, moneyElsewhereMinor, refundDoubt, refundDraftProblem, refundLimits, refundPayable,
   refundLineTotals, refundMessage, refundMoney, refundOrderMatches, refundTotalMinor, refundVersion, refundWire, roundingReturned, sendTillRefund,
   TALLY_CASH_ROUNDING_SKU, type RefundAttempt, type RefundDiscount, type RefundTill,
   type TillOrder,
@@ -209,6 +209,15 @@ it('the refund that takes everything left on the lines takes the rounding bridge
   expect(refundTotalMinor(sale, { L1: 1, L2: 0 }, 2)).toBe(952);
   expect(refundTotalMinor({ ...order([refundOf('L1', 1)]), surcharges }, { L1: 1, L2: 3 }, 2)).toBe(1950);
   expect(refundTotalMinor({ ...sale, surcharges: [{ ...surcharges[0], priceWithTax: 3 }] }, { L1: 2, L2: 3 }, 2)).toBe(2907);
+});
+
+it.each([
+  { name: 'a Settled refund found at Stripe is left out', state: 'Settled', metadata: { tallyFoundAtStripe: NOW }, seen: [], unseen: false },
+  { name: 'the same refund in state Failed counts', state: 'Failed', metadata: { tallyFoundAtStripe: NOW }, seen: [], unseen: true },
+  { name: 'an ordinary refund not in the list counts', state: 'Settled', metadata: {}, seen: ['rf-L2'], unseen: true },
+  { name: 'an ordinary refund in the list does not', state: 'Settled', metadata: {}, seen: ['rf-L1'], unseen: false },
+])('#1527 hasUnseenRefund: $name', ({ state, metadata, seen, unseen }) => {
+  expect(hasUnseenRefund(order([{ ...refundOf('L1', 1), state, metadata }]), seen)).toBe(unseen);
 });
 
 describe("the cash rounding goes with the refund that takes everything left on the lines (the plugin's roundingForRefund)", () => {
