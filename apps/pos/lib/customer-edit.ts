@@ -65,6 +65,9 @@ export function customerSaveError(error: unknown, t: AppT, parts = 1): string {
 export const ADDRESS_PARTS = ['firstName', 'lastName', 'company', 'address1', 'address2', 'city', 'state', 'postcode', 'country', 'phone'] as const;
 type AddressPatch = Pick<CustomerPatch, 'billing' | 'shipping'>;
 const sameAddress = (a?: CustomerAddress, b?: CustomerAddress) => ADDRESS_PARTS.every(part => (a?.[part] ?? '') === (b?.[part] ?? ''));
+function sharesDefault(stored: AddressEditorValue | null | undefined): boolean {
+  return Boolean(stored?.billing && stored.shipping && sameAddress(stored.billing, stored.shipping));
+}
 /** The editor's starting value: a stored shipping address equal to billing shows as "Same as billing". */
 export function addressEditorValue(stored: AddressEditorValue): AddressEditorValue {
   return { billing: stored.billing, shipping: stored.billing && sameAddress(stored.shipping, stored.billing) ? undefined : stored.shipping };
@@ -155,8 +158,11 @@ export async function saveCustomer(context: SyncContext, row: CustomerRow | null
       const customer = await createVendureCustomer(context, input);
       if (Object.keys(address).length === 0) return { customer };
       // createVendureCustomer writes no address, so the addresses follow through the connector's update.
-      try { return { customer: await updateVendureCustomer(context, customer.id, address) }; }
-      catch (error) { return { unclear: true, error: Object.keys(address).length === 1 && (error instanceof ConnectorUnauthorizedError || clearlyRefused(error))
+      let shared = false;
+      try {
+        shared = sharesDefault(await readCustomerAddresses(context, customer.id));
+        return { customer: await updateVendureCustomer(context, customer.id, address) };
+      } catch (error) { return { unclear: true, error: Object.keys(address).length === 1 && !shared && (error instanceof ConnectorUnauthorizedError || clearlyRefused(error))
         ? `${t('vendurepos.customer_edit.address_after_create')} ${customerSaveError(error, t)}` : t('vendurepos.customer_edit.address_unknown') }; }
     }
     const patch = customerPatch(row, values, t);
@@ -164,8 +170,7 @@ export async function saveCustomer(context: SyncContext, row: CustomerRow | null
     parts = (Object.keys(patch).length ? 1 : 0) + Object.keys(address).length;
     // The connector creates a new address, then clears the default flag on the shared one.
     // Stored addresses have no id, so we count equal addresses as shared.
-    const stored = addresses?.stored;
-    if (Object.keys(address).length && stored?.billing && stored.shipping && sameAddress(stored.billing, stored.shipping)) parts++;
+    if (Object.keys(address).length && sharesDefault(addresses?.stored)) parts++;
     if (Object.keys(patch).length + Object.keys(address).length === 0) return { error: t('vendurepos.customer_edit.nothing_to_save') };
     if (Object.keys(address).length && !(await addressesUnchanged(context, row.id, addresses!.stored))) return { error: t('vendurepos.customer_edit.address_stale') };
     return { customer: await updateVendureCustomer(context, row.id, { ...patch, ...address }) };

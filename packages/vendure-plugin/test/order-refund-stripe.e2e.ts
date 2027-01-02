@@ -118,8 +118,8 @@ describe('order.refund on Stripe Terminal tenders', () => {
       totalMinor: order.lines.reduce((sum, line) => sum + line.proratedLinePriceWithTax, order.shippingWithTax) });
   }
   const payments = () => connection.rawConnection.getRepository(Payment);
-  async function sell(split = false) {
-    const command = orderCommand([{ variantId: variantIds.mug[0], quantity: 1, unitPriceMinor: 800 }]);
+  async function sell(split = false, quantity = 1) {
+    const command = orderCommand([{ variantId: variantIds.mug[0], quantity, unitPriceMinor: 800 }]);
     command.payload.payments = split ? [{ clientPaymentId: randomUUID(), method: 'cash', amountMinor: 500 }] : [];
     command.payload.payments.push({ clientPaymentId: randomUUID(), method: 'external', reference: 'card-1', amountMinor: command.payload.totalMinor - (split ? 500 : 0) });
     const result = await post(command);
@@ -128,8 +128,8 @@ describe('order.refund on Stripe Terminal tenders', () => {
     const rows = await payments().findBy({ id: In(order.payments.map(row => decode(row.id))) });
     return { order, payment: rows.find(row => row.metadata.tender.method === 'external')! };
   }
-  async function stripeSale(split = false) {
-    const { order, payment } = await sell(split);
+  async function stripeSale(split = false, quantity = 1) {
+    const { order, payment } = await sell(split, quantity);
     const pi = 'pi_' + randomUUID().replaceAll('-', '');
     const metadata: Payment['metadata'] = { ...payment.metadata, tender: { ...payment.metadata.tender, reference: pi },
       stripe: { paymentIntentId: pi, brand: 'visa', last4: '4242' } };
@@ -1057,6 +1057,97 @@ describe('order.refund on Stripe Terminal tenders', () => {
     expect(await post(command)).toMatchObject(appliedOn(cardOf(sale), 300));
     expect(postedBy(command.payload.clientRefundId)).toEqual([[sale.pi, 300]]);
     await booked(sale.order, cardOf(sale), [[300, 'Settled']]);
+  });
+
+  it('(v2b) #1495, version 4 today: a refund that Stripe carries out after another till refunded the next item is recorded with its item by the resend, and Stripe is not asked to pay again', async () => {
+    const sale = await stripeSale(false, 3);
+    const x = await refundFor(sale.order);
+    const y = await refundFor(sale.order);
+    const item = { lines: [{ orderLineId: sale.order.lines[0].id, quantity: 1, restock: true }], shippingMinor: 0, totalMinor: 1000 };
+    const X = { ...x, version: 4, payload: { ...x.payload, ...item } };
+    const Y = { ...y, version: 4, payload: { ...y.payload, ...item } };
+    const stock = (await readOrder(sale.order.id)).lines[0].productVariant.stockOnHand;
+    const land = holdPost();
+    await transient(X);
+    expect(await post(Y)).toMatchObject({ status: 'applied' });
+    await land();
+    fake.createRefund.mockClear();
+    expect(await post(X)).toMatchObject(appliedOn(cardOf(sale), 1000));
+    expect(fake.createRefund).not.toHaveBeenCalled();
+    expect(paidBy(X.payload.clientRefundId)).toEqual([[sale.pi, 1000]]);
+    await booked(sale.order, cardOf(sale), [[1000, 'Settled'], [1000, 'Settled']]);
+    const rows = await payments().findOneOrFail({ where: { id: sale.paymentId }, relations: ['refunds', 'refunds.lines'] });
+    expect(rows.refunds.flatMap(row => row.lines.map(line => line.quantity))).toEqual([1, 1]);
+    expect((await readOrder(sale.order.id)).lines[0].productVariant.stockOnHand).toBe(stock + 2);
+  });
+
+  it('#1495 row 7a: Stripe paid the whole refund late, so the resend records its item without paying again', async () => {
+    const sale = await stripeSale(false, 3);
+    const x = await refundFor(sale.order);
+    const y = await refundFor(sale.order);
+    const item = { lines: [{ orderLineId: sale.order.lines[0].id, quantity: 1, restock: true }], shippingMinor: 0, totalMinor: 1000, seenRefundIds: [] };
+    const X = { ...x, version: 5, payload: { ...x.payload, ...item } };
+    const Y = { ...y, version: 5, payload: { ...y.payload, ...item } };
+    const stock = (await readOrder(sale.order.id)).lines[0].productVariant.stockOnHand;
+    const land = holdPost();
+    await transient(X);
+    expect(await post(Y)).toMatchObject(appliedOn(cardOf(sale), 1000));
+    await land();
+    fake.createRefund.mockClear();
+    expect(await post(X)).toMatchObject(appliedOn(cardOf(sale), 1000));
+    expect(fake.createRefund).not.toHaveBeenCalled();
+    expect(paidBy(X.payload.clientRefundId)).toEqual([[sale.pi, 1000]]);
+    await booked(sale.order, cardOf(sale), [[1000, 'Settled'], [1000, 'Settled']]);
+    const rows = await payments().findOneOrFail({ where: { id: sale.paymentId }, relations: ['refunds', 'refunds.lines'] });
+    expect(rows.refunds.flatMap(row => row.lines.map(line => line.quantity))).toEqual([1, 1]);
+    expect((await readOrder(sale.order.id)).lines[0].productVariant.stockOnHand).toBe(stock + 2);
+  });
+
+  it.each([
+    { row: '7b', rest: 'card B' },
+    { row: '7c', rest: 'cash' },
+  ])('#1495 row $row: card A landed late, the resend holds the refund and pays nothing to $rest', async ({ rest }) => {
+    const sale = rest === 'cash' ? await cardFirstSale() : await twoCardSale();
+    const { order } = sale;
+    const a = 'a' in sale ? sale.a : cardOf(sale);
+    // #1495: freeing 100 for the other till lets the late 400 still fit on A.
+    const free = await occupy(order, a, 100);
+    const pending = await connection.rawConnection.getRepository(Refund).findOneByOrFail({ transactionId: stripe[0].id });
+    const seenRefundIds = [encode(pending.id)];
+    const x = await moneyRefund(order, 600);
+    const y = await moneyRefund(order, 100);
+    const X = { ...x, version: 5, payload: { ...x.payload, seenRefundIds } };
+    const Y = { ...y, version: 5, payload: { ...y.payload, seenRefundIds } };
+    const land = holdPost();
+    await transient(X);
+    expect(postedBy(X.payload.clientRefundId)).toEqual([[a.pi, 400]]);
+    free();
+    await freeA(order);
+    expect(await post(Y)).toMatchObject(appliedOn(a, 100));
+    const landed = await land();
+    fake.createRefund.mockClear();
+    expect(await raw(X)).toEqual(holdOf(X, [landed]));
+    expect(fake.createRefund).not.toHaveBeenCalled();
+    expect(await allRefunds(order)).toEqual({
+      rows: [[a.encoded, 100, 'Failed'], [a.encoded, 100, 'Settled']],
+      stripe: [[a.pi, 100, 'failed'], [a.pi, 100, 'succeeded'], [a.pi, 400, 'succeeded']],
+    });
+  });
+
+  it('#1495 row 8: the lost refund never landed and another till refunded before the resend', async () => {
+    const sale = await stripeSale(false, 3);
+    const x = await moneyRefund(sale.order, 1000);
+    const y = await moneyRefund(sale.order, 1000);
+    const X = { ...x, version: 5, payload: { ...x.payload, seenRefundIds: [] } };
+    const Y = { ...y, version: 5, payload: { ...y.payload, seenRefundIds: [] } };
+    await lose(X, { lands: false });
+    expect(await post(Y)).toMatchObject(appliedOn(cardOf(sale), 1000));
+    fake.createRefund.mockClear();
+    expect(await post(X)).toMatchObject({ status: 'rejected', error: { code: 'refunds_changed' } });
+    expect(fake.createRefund).not.toHaveBeenCalled();
+    expect(paidBy(X.payload.clientRefundId)).toEqual([]);
+    await booked(sale.order, cardOf(sale), [[1000, 'Settled']]);
+    await noRefundStored(sale.order, X, [[sale.encoded, 1000, 'Settled']], 'rejected');
   });
 
   it("(v3) row 4: when the card's share changed under a POST in flight, Stripe's idempotency_error waits, and each resend is held and names the refund that landed (#1327, row 9)", async () => {
