@@ -11,7 +11,7 @@ import { SignInAgain } from './sign-in-again';
 import { sessionMoneyPrecision } from './store-money';
 import { storeRefundTransport } from './store-wire';
 import {
-  buildRefundEnvelope, heldRefund, orderRefundIds, pendingRefund, refundAnswer, refundCorrectionButtonText, refundMessage, refundOrderMatches, refundPayable,
+  buildRefundEnvelope, hasUnseenRefund, heldRefund, orderRefundIds, pendingRefund, refundAnswer, refundCorrectionButtonText, refundMessage, refundOrderMatches, refundPayable,
   draftTotalMinor, moneyElsewhereMinor, refundDraftProblem, refundLimits, refundVersion, refundWire, sendTillRefund, type RefundAttempt, type RefundCorrection, type RefundMessage, type TillOrder,
 } from './till-refund';
 import { useAppT } from './use-app-t';
@@ -124,12 +124,11 @@ export function RefundSheet({ order, stale = false, session, cashierRef, cashier
   // The order has a refund the cashier had not seen: the typed amounts can pay for it twice (#1527).
   // A layout effect, so no press lands between the new order showing and the form being cleared.
   useLayoutEffect(() => {
-    const ids = orderRefundIds(order);
     if (!formOpen || !amountTyped) {
-      seenRefunds.current = ids;
+      seenRefunds.current = orderRefundIds(order);
       return;
     }
-    if (sending || resend || correction || gaveUp || ids.every(id => seenRefunds.current.includes(id))) return;
+    if (sending || resend || correction || gaveUp || !hasUnseenRefund(order, seenRefunds.current)) return;
     clearForm();
     mintIds();
     setMessage({ text: t('vendurepos.till_refund.refunds_changed'), sendAgain: false, signInAgain: false, done: false });
