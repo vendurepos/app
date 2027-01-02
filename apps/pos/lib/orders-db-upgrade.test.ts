@@ -1,7 +1,7 @@
 import { readFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import {
-  createOrderOutbox, ensureRegister, parkedOrderSummaries$, posRefundSchema, readRegister, restoreOrderDraft,
+  createOrderOutbox, ensureRegister, parkedOrderSummaries$, posOrderSchema, posRefundSchema, readRegister, restoreOrderDraft,
   type Order, type OrderOutboxOptions, type PosOrder, type RegisterSession,
 } from '@tallyui/pos';
 import { addRxPlugin, createRxDatabase, type RxCollection, type RxJsonSchema } from 'rxdb';
@@ -161,6 +161,64 @@ it('keeps every 5.3.0 sale exactly as stored, queued and synced', async () => {
     }
     const pending = await store.orders.find({ selector: { syncStatus: 'pending' } }).exec();
     expect(pending.map((doc) => doc.id).sort()).toEqual([neverSent.id, sentOnce.id].sort());
+  } finally {
+    await store.close();
+  }
+});
+
+it('marks only the 6.64.0 orders that hold another session\'s payment, and changes nothing else', async () => {
+  // The seed runs before openOrderStore, which adds this itself. addRxPlugin ignores a plugin it already has.
+  addRxPlugin(RxDBMigrationSchemaPlugin);
+  const { posOrders }: { posOrders: PosOrder[] } = JSON.parse(await readFile(fixturePath, 'utf8'));
+  const base = posOrders.find((row) => row.note === 'Synced on 5.3.0')!;
+  const [at1000, at1030, at1100] = ['2026-12-30T10:00:00.000Z', '2026-12-30T10:30:00.000Z', '2026-12-30T11:00:00.000Z'];
+  const order = (id: string, sessionId: string, payments: Partial<PosOrder['payments'][number]>[]): PosOrder => ({
+    ...base, id, commandId: `command-${id}`, saleId: `sale-${id}`, sessionId,
+    payments: payments.map((payment, index) => ({ id: `${id}-${index + 1}`, method: 'cash', methodId: 'cash', amountMinor: 0, ...payment })),
+  });
+  // The payments of every row add up to the order's 1309.
+  const cases: { row: PosOrder; mark?: string }[] = [
+    { row: order('visiting', 'S2', [
+      { sessionId: 'S1', takenAt: at1000, amountMinor: 500 }, { sessionId: 'S2', takenAt: at1100, amountMinor: 809 },
+    ]), mark: at1000 },
+    { row: order('two-visiting', 'S3', [
+      { sessionId: 'S1', takenAt: at1000, amountMinor: 500 }, { sessionId: 'S2', takenAt: at1030, amountMinor: 400 },
+      { sessionId: 'S3', takenAt: at1100, amountMinor: 409 },
+    ]), mark: at1030 },
+    { row: order('own-only', 'S2', [{ sessionId: 'S2', takenAt: at1100, amountMinor: 1309 }]) },
+    { row: order('no-payment-session', 'S2', [{ takenAt: at1100, amountMinor: 1309 }]) },
+    { row: order('sent-without-session', 'S2', [{ sessionId: 'S1', takenAt: at1000, amountMinor: 1309, sentWithoutSession: true }]) },
+  ];
+  for (const { row } of cases) expect(row.payments.reduce((sum, { amountMinor }) => sum + amountMinor, 0), row.id).toBe(row.totalMinor);
+
+  const name = ordersDatabaseName({ url: 'http://127.0.0.1:1', channelToken: 'upgrade-6.64.0-mark' });
+  const seed = await createRxDatabase({
+    name, multiInstance: false, storage: wrappedValidateAjvStorage({ storage: appStorage() }),
+  });
+  try {
+    // Schema 39 is today's without otherSessionTakenAt and its index; that is the whole difference.
+    const properties = Object.fromEntries(Object.entries(posOrderSchema.properties).filter(([key]) => key !== 'otherSessionTakenAt'));
+    const indexes = posOrderSchema.indexes!.filter((index) => index !== 'otherSessionTakenAt');
+    await seed.addCollections({ pos_orders: {
+      schema: { ...posOrderSchema, version: 39, properties, indexes },
+      migrationStrategies: Object.fromEntries(Array.from({ length: 39 }, (_, index) => [index + 1, (doc: unknown) => doc])),
+    } });
+    expect(seed.pos_orders.schema.version).toBe(39);
+    expect((await seed.pos_orders.bulkInsert(cases.map(({ row }) => row))).error).toEqual([]);
+  } finally {
+    await seed.close();
+  }
+  const store = await openOrderStore(name, 'web');
+  try {
+    expect(store.orders.schema.version).toBe(40);
+    expect(await store.orders.count().exec()).toBe(cases.length);
+    for (const { row, mark } of cases) {
+      const stored = withoutMeta((await store.orders.findOne(row.id).exec(true)).toJSON());
+      expect(stored, row.id).toEqual(mark ? { ...row, otherSessionTakenAt: mark } : row);
+      if (!mark) expect(stored, row.id).not.toHaveProperty('otherSessionTakenAt');
+    }
+    const marked = await store.orders.find({ selector: { otherSessionTakenAt: { $gte: '2000-01-01T00:00:00.000Z' } } }).exec();
+    expect(marked.map(({ id }) => id).sort()).toEqual(['two-visiting', 'visiting']);
   } finally {
     await store.close();
   }
