@@ -5280,7 +5280,7 @@ test("order.refund v2: a stale till is shown the store's cash rounding and refun
   });
 });
 
-test("order.refund v2: cancelling a store's rounding correction shows the store's current order, and the next refund carries its rounding (#581)", async ({ page }) => {
+test("order.refund v2: cancelling a store's rounding correction shows the store's current order, and the next refund carries its rounding (#581, #1527)", async ({ page }) => {
   await withRoundingCash(page, async (methodName) => {
     const loweredInfos = await serveRefundVersionsUpTo4(page);
     const { sheet, commands, results, readOrder, mug, coffee } = await staleRoundingRefund(page, methodName);
@@ -5299,14 +5299,16 @@ test("order.refund v2: cancelling a store's rounding correction shows the store'
     expect(loweredInfos()).toBeGreaterThanOrEqual(1);
 
     await sheet.getByTestId('refund-correction-cancel').click();
-    await expect(message).toHaveCount(0);
+    await expect(message).toHaveText('This order was refunded after you opened it. Nothing was refunded now. Check what is left before you refund again.');
     await expect(sheet.getByTestId('refund-correction-confirm')).toHaveCount(0);
     await expect(sheet.getByTestId('refund-form')).toBeVisible();
     await expect(sheet.getByTestId(`refund-qty-${mug}`)).toHaveCount(0);
-    await expect(sheet.getByTestId(`refund-qty-${coffee}`)).toHaveValue('1');
-    await expect(sheet.getByTestId('refund-reason')).toHaveValue('Damaged');
+    await expect(sheet.getByTestId(`refund-qty-${coffee}`)).toHaveValue('');
+    await expect(sheet.getByTestId('refund-reason')).toHaveValue('');
     await expect(page.getByTestId('order-sheet-payment-refunded')).toContainText('€9.52');
 
+    await sheet.getByTestId(`refund-qty-${coffee}`).fill('1');
+    await sheet.getByTestId('refund-reason').fill('Damaged');
     await sheet.getByTestId('refund-submit').click();
     await expect(message).toHaveText('Refunded €13.88 to the original payment.');
     const sent = refundsSent();
