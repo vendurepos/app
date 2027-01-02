@@ -158,6 +158,24 @@ describe('till refunds on an order with refunds found at Stripe (#1294)', () => 
     expect(await rows(sale)).toEqual([[1000, 'Settled', dashboard.id], [1000, 'Settled', stripe[1].id]]);
   });
 
+  it('#1495 row 12a: an unseen refund found at Stripe still needs its amount confirmed', async () => {
+    const sale = await cardSale();
+    const dashboard = atStripe(sale.cards[0].pi, 1000);
+    const command = await refund(sale, 1000, { version: 5, extra: { seenRefundIds: [] } });
+    expect(await post(command)).toEqual(unconfirmed(command, 1000));
+    expect(posts()).toBe(0);
+    expect(await rows(sale)).toEqual([[1000, 'Settled', dashboard.id]]);
+  });
+
+  it('#1495 row 12b: confirming the amount suffices for an unseen refund found at Stripe', async () => {
+    const sale = await cardSale();
+    const dashboard = atStripe(sale.cards[0].pi, 1000);
+    const command = await refund(sale, 1000, { version: 5, confirm: 1000, extra: { seenRefundIds: [] } });
+    expect(await post(command)).toMatchObject({ status: 'applied', refund: { totalMinor: 1000 } });
+    expect(posts()).toBe(1);
+    expect(await rows(sale)).toEqual([[1000, 'Settled', dashboard.id], [1000, 'Settled', stripe[1].id]]);
+  });
+
   it('(6) a refund found hours ago still has to be confirmed', async () => {
     const sale = await cardSale();
     const dashboard = atStripe(sale.cards[0].pi, 1000);

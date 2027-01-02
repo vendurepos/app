@@ -18,7 +18,7 @@ import { createPluginTestEnvironment } from './env';
 import { orderCommand } from './payloads';
 
 const STORED = [
-  'quantity_exceeds', 'amount_mismatch', 'nothing_to_refund', 'discount_unlinked', 'rounding_exceeds_rest',
+  'refunds_changed', 'quantity_exceeds', 'amount_mismatch', 'nothing_to_refund', 'discount_unlinked', 'rounding_exceeds_rest',
   'not_till_order', 'no_open_session', 'found_refunds_unconfirmed', 'platform_error',
 ];
 const gate = () => { let open!: () => void; const opened = new Promise<void>(resolve => { open = resolve; }); return { opened, open }; };
@@ -138,6 +138,7 @@ describe('refused and held till refunds keep a row (tallyui#3250)', () => {
   type Sale = Awaited<ReturnType<typeof sell>>;
   async function tillRefund(sale: Sale, version = 4, destination = 'original_method', session?: Awaited<ReturnType<typeof openSession>>) {
     return envelope('order.refund', version, { clientRefundId: randomUUID(), orderId: sale.id, ...(session ?? await openSession()), cashierRef: 'found-cashier',
+      ...(version === 5 ? { seenRefundIds: [] } : {}),
       createdAt: new Date().toISOString(), lines: [], shippingMinor: 0, adjustmentMinor: 1000, destination, reason: 'Returned at till', totalMinor: 1000 });
   }
   type Command = Awaited<ReturnType<typeof tillRefund>>;
@@ -760,7 +761,7 @@ describe('refused and held till refunds keep a row (tallyui#3250)', () => {
     expect(await ledger(id)).toEqual(before);
   });
 
-  it.each([1, 2, 3, 4])('(z17) Command versions 1 to 4, v%i', async version => {
+  it.each([1, 2, 3, 4, 5])('(z17) Command versions 1 to 5, v%i', async version => {
     const command = await tillRefund(await sell(), version);
     const refusal = refuseNext(command, 'no_open_session');
     expect(await post(command)).toEqual(refusal);
@@ -1041,7 +1042,7 @@ describe('refused and held till refunds keep a row (tallyui#3250)', () => {
       expect(await release(command, { [key]: null })).toEqual(invalid('refundRelease: not allowed with the fields of another approval'));
     }
     const badCommand = invalid("refundRelease: expected the refund's command as it was sent");
-    for (const refundRelease of [null, [], 'refund', { ...command, type: 'order.create' }, { ...command, version: 5 },
+    for (const refundRelease of [null, [], 'refund', { ...command, type: 'order.create' }, { ...command, version: 6 },
       { ...command, version: '4' }, { ...command, id: 'customer-lock:1' }, { ...command, payload: [] }, { ...command, payload: null }]) {
       expect(await release(command, { refundRelease })).toEqual(badCommand);
     }
