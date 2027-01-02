@@ -714,6 +714,7 @@ export const APP_EN = {
   'vendurepos.order_state.failed': 'Failed',
   'vendurepos.till_refund.nothing': 'Pick items or enter an amount to refund.',
   'vendurepos.till_refund.quantity_exceeds': 'Some of these items have already been refunded. Check the quantities and try again.',
+  'vendurepos.till_refund.refunds_changed': 'This order was refunded after you opened it. Nothing was refunded now. Check what is left before you refund again.',
   'vendurepos.till_refund.quantity_cancelled': "Some of these items were cancelled in the store's dashboard or have already been refunded. Check the quantities and try again.",
   'vendurepos.till_refund.as_amount': 'This item cannot be refunded by quantity: a refund failed or the order was changed after the sale. If it was not paid back, refund it under Other amount.',
   'vendurepos.till_refund.check_refunds': 'An item may be missing here. This order was edited in the dashboard, or a refund failed. Check its refunds, then use Other amount.',

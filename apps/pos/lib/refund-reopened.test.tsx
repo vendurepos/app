@@ -16,6 +16,7 @@ import { useOrderDetail } from './order-detail';
 import { OrderSheet } from './order-sheet';
 import { beginRefundSend, SEND_END_AFTER_CLOSE_MS, useRefundSends } from './refund-sends';
 import { RefundSheet, useOpenSessionId } from './refund-sheet';
+import type { FoundRefundsPayload } from './refund-versions';
 import type { Session } from './session';
 import * as tillRefund from './till-refund';
 import { READ_TIMEOUT_MS } from './use-sale-settings';
@@ -29,11 +30,12 @@ vi.mock('@tallyui/components', () => {
   const Box = ({ testID, children }: { testID?: string; children?: ReactNode }) => createElement('div', { 'data-testid': testID }, children);
   return {
     HStack: Box, VStack: Box, Input: Box, Label: Box, Text: Box, Switch: Box, OrderCustomer: Box,
+    parsePrice: (text: string, currency: string) => Math.round(Number(text) * (currency === 'JPY' ? 1 : 100)),
     RefundNeedsAdminNotice: (props: RefundNeedsAdminNoticeProps) => { notice.props = props; return createElement('div', { 'data-testid': 'needs-admin' }); },
     OrderDetail: ({ footerSlot }: { footerSlot: ReactNode }) => createElement('div', null, footerSlot),
     RecordTabs: ({ tabs }: { tabs: { content: ReactNode }[] }) => tabs[0].content,
-    InputField: ({ testID, onChangeText }: { testID: string; onChangeText(text: string): void }) =>
-      createElement('input', { 'data-testid': testID, ref: () => { fields[testID] = onChangeText; } }),
+    InputField: ({ testID, value, onChangeText }: { testID: string; value: string; onChangeText(text: string): void }) =>
+      createElement('input', { 'data-testid': testID, value, readOnly: true, ref: () => { fields[testID] = onChangeText; } }),
     Button: ({ testID, disabled, onPress, children }: { testID: string; disabled?: boolean; onPress(): void; children: ReactNode }) =>
       createElement('button', { 'data-testid': testID, disabled, onClick: onPress }, children),
   };
@@ -63,25 +65,36 @@ type Ask = { kind: 'order' | 'refund'; answer: string | null; work(): void; deli
 /** One order, one line of two items paid in cash. Money is in store units (two decimals): 9.52 euro or 952 yen an item. */
 function openStore(currency: 'EUR' | 'JPY', savesLater: boolean) {
   const item = currency === 'JPY' ? 95200 : 952, total = 2 * item;
+  const shipping = capabilities.orderRefund === 5 ? 100 : 0;
   const refunds: NonNullable<VendureOrder['payments']>[number]['refunds'] = [];
   const line = { id: 'L1', quantity: 2, orderPlacedQuantity: 2, taxRate: 0, productVariant: { id: 'v1', name: 'Mug', sku: 'MUG' }, discounts: [],
     proratedUnitPrice: item, proratedUnitPriceWithTax: item, unitPrice: item, unitPriceWithTax: item, proratedLinePrice: total, proratedLinePriceWithTax: total,
     linePrice: total, linePriceWithTax: total, discountedLinePrice: total, discountedLinePriceWithTax: total };
   const order = { id: 'order-1', code: 'ABC123', state: 'PaymentSettled', orderPlacedAt: NOW, updatedAt: NOW, currencyCode: currency, totalQuantity: 2, customer: null,
-    active: false, total, totalWithTax: total, subTotal: total, subTotalWithTax: total, shipping: 0, shippingWithTax: 0, shippingLines: [], surcharges: [], taxSummary: [],
+    active: false, total: total + shipping, totalWithTax: total + shipping, subTotal: total, subTotalWithTax: total, shipping, shippingWithTax: shipping, shippingLines: [], surcharges: [], taxSummary: [],
     discounts: [], couponCodes: [], fulfillments: [], lines: [line], customFields: { tallyClientOrderId: 'client-1' },
-    payments: [{ id: 'p1', method: 'cash', amount: total, state: 'Settled', transactionId: '', createdAt: NOW, metadata: { tender: { method: 'cash' } }, refunds }] };
+    payments: [{ id: 'p1', method: 'cash', amount: total + shipping, state: 'Settled', transactionId: '', createdAt: NOW, metadata: { tender: { method: 'cash' } }, refunds }] };
   const asks: Ask[] = [], unexpected: string[] = [];
-  const commands: { id: string; clientRefundId: string; quantity: number }[] = [];
-  const results = new Map<string, object>();
+  const commands: { id: string; clientRefundId: string; quantity: number; command?: OrderRefundEnvelope }[] = [];
+  const results = new Map<string, { status: string } & Record<string, unknown>>();
   const itemsRefunded = () => refunds.reduce((sum, refund) => sum + refund.lines[0].quantity, 0);
   const readOrder = () => ({ data: { order, tallyRefundItemsLeft: [{ orderLineId: 'L1', quantityLeft: 2 - itemsRefunded(), uncertain: false, quantity: 2,
     lineTotalWithTax: total, cancelled: 0, discountQuantity: 2, refundAsAmount: false }] } });
-  function refund({ id, payload }: OrderRefundEnvelope) {
-    if (results.has(id)) return { results: [{ ...results.get(id), status: 'duplicate' }] };
+  function refund({ id, version, payload }: OrderRefundEnvelope) {
+    const prior = results.get(id);
+    if (prior) return { results: [prior.status === 'rejected' ? prior : { ...prior, status: 'duplicate' }] };
     const { totalMinor, clientRefundId, reason, lines: [{ orderLineId, quantity }] } = payload, left = 2 - itemsRefunded();
-    if (quantity > left || totalMinor > total - refunds.reduce((sum, row) => sum + row.total, 0)) return { results: [{ id, status: 'rejected',
-      error: { code: 'quantity_exceeds', message: 'Too much', data: { lines: [{ orderLineId, quantity, refundableQuantity: left }] } } }] };
+    const { seenRefundIds } = payload as FoundRefundsPayload;
+    if (version >= 5 && refunds.some(row => !seenRefundIds?.includes(row.id))) {
+      results.set(id, { id, status: 'rejected', error: { code: 'refunds_changed', message: 'Changed' } });
+      return { results: [results.get(id)] };
+    }
+    if (quantity > left || totalMinor > total + shipping - refunds.reduce((sum, row) => sum + row.total, 0)) {
+      const rejected = { id, status: 'rejected',
+        error: { code: 'quantity_exceeds', message: 'Too much', data: { lines: [{ orderLineId, quantity, refundableQuantity: left }] } } };
+      if (version >= 5) results.set(id, rejected);
+      return { results: [rejected] };
+    }
     const refundId = `R${refunds.length + 1}`;
     refunds.push({ id: refundId, total: totalMinor, items: totalMinor, shipping: 0, adjustment: 0, state: 'Settled', reason,
       metadata: { tallyClientRefundId: clientRefundId, tallyMethod: 'cash' }, lines: [{ orderLineId, quantity }] });
@@ -100,7 +113,8 @@ function openStore(currency: 'EUR' | 'JPY', savesLater: boolean) {
       });
       if (url.endsWith('/tally/v1/commands')) {
         const [command]: OrderRefundEnvelope[] = body.commands;
-        commands.push({ id: command.id, clientRefundId: command.payload.clientRefundId, quantity: command.payload.lines[0].quantity });
+        commands.push({ id: command.id, clientRefundId: command.payload.clientRefundId, quantity: command.payload.lines[0].quantity,
+          ...(capabilities.orderRefund === 5 ? { command } : {}) });
         return ask('refund', () => refund(command), !savesLater);
       }
       if (url.endsWith('/tally/v1/registers')) return Response.json({ items: [] });
@@ -118,6 +132,7 @@ let store: ReturnType<typeof openStore>, session: Session, root: ReturnType<type
 beforeEach(() => { vi.stubGlobal('localStorage', new Window().localStorage); });
 afterEach(async () => {
   act(() => root.unmount());
+  capabilities.orderRefund = 4;
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
   vi.useRealTimers();
@@ -1445,6 +1460,74 @@ async function loadThePageAgain() {
   await show(true, { sheets });
   return held;
 }
+
+it.each([
+  ['T10', 'a new refund takes priority over an excessive quantity and clears the open form'],
+  ['T11', 'choosing the remaining item sends a new refund with the updated list'],
+  ['T14', 'quantity_exceeds keeps what the cashier typed'],
+])('#1495 %s: %s', async row => {
+  capabilities.orderRefund = 5;
+  await start('EUR', true);
+  await deliver(store.asks[0]);
+  expect(await press('refund-start')).toBe(true);
+  const inputs = ['refund-qty-L1', 'refund-shipping', 'refund-adjustment', 'refund-reason'];
+  const typed = [row === 'T10' ? '2' : '1', '1', '-1', 'Damaged'];
+  const values = () => inputs.map(key => find<HTMLInputElement>(key)!.value);
+  await act(async () => inputs.forEach((key, index) => fields[key](typed[index])));
+  expect(values()).toEqual(typed);
+  if (row !== 'T14') store.refund({ id: 'other', payload: { totalMinor: 952, clientRefundId: 'other',
+    lines: [{ orderLineId: 'L1', quantity: 1 }] } } as OrderRefundEnvelope);
+  expect(await press('refund-submit')).toBe(true);
+  await asked('order', 'refund');
+  const [sent] = store.commands;
+  expect(sent.command).toMatchObject({ version: 5, payload: { seenRefundIds: [], shippingMinor: 100, adjustmentMinor: -100 } });
+  if (row === 'T14') {
+    await act(async () => store.asks[1].lose(200, tooMuch(sent.id)));
+    await settle(store.asks[1]);
+    expect(find('refund-message')?.textContent).toBe(englishT('vendurepos.till_refund.quantity_exceeds'));
+    expect(values()).toEqual(typed);
+    return;
+  }
+  await settle();
+  expect(store.kinds()).toEqual(['order', 'refund', 'order']);
+  expect(page).toEqual({ left: 1, stale: false });
+  expect(find('refund-message')?.textContent).toBe('This order was refunded after you opened it. Nothing was refunded now. Check what is left before you refund again.');
+  expect(values()).toEqual(['', '', '', '']);
+  expect(submitButton()?.disabled).toBe(true);
+  expect(find('refund-send-again')).toBeNull();
+  expect(store.commands).toHaveLength(1);
+  expect(store.itemsRefunded()).toBe(1);
+  if (row === 'T11') {
+    await act(async () => { fields['refund-qty-L1']('1'); fields['refund-reason']('Broken'); });
+    expect(await press('refund-submit')).toBe(true);
+    await settle();
+    expect(store.commands).toHaveLength(2);
+    const second = store.commands[1];
+    expect(second.id).not.toBe(sent.id);
+    expect(second.clientRefundId).not.toBe(sent.clientRefundId);
+    expect(second.command).toMatchObject({ version: 5, payload: { seenRefundIds: ['R1'], totalMinor: 952, reason: 'Broken' } });
+    expect([store.itemsRefunded(), find('refund-message')?.textContent]).toEqual([2, REFUNDED]);
+    expect((await records()).sort()).toEqual(['applied', 'rejected']);
+  }
+});
+
+it.each([['T12', false], ['T13', true]] as const)('#1495 %s: Send again repeats the offline command after a newer read (page reload %s)', async (_, reload) => {
+  capabilities.orderRefund = 5;
+  const { refund, held } = await loseTheAnswer();
+  const original = store.commands[0].command;
+  expect(original).toMatchObject({ version: 5, payload: { seenRefundIds: [] } });
+  store.refund({ id: 'other', payload: { totalMinor: 952, clientRefundId: 'other', lines: [{ orderLineId: 'L1', quantity: 1 }] } } as OrderRefundEnvelope);
+  if (reload) await loadThePageAgain();
+  else await runTimers(held);
+  await asked('order', 'refund', 'order');
+  await settle(refund);
+  expect(page.left).toBe(1);
+  expect(store.commands).toHaveLength(1);
+  expect(await press('refund-send-again')).toBe(true);
+  await settle(refund);
+  expect(store.commands.map(row => row.command)).toStrictEqual([original, original]);
+  expect(store.itemsRefunded()).toBe(1);
+});
 
 it('h7: signed out and in after a lost answer, then the page is loaded again: Refund is off and the page says why, until the limit has run out', async () => {
   const { refund } = await loseTheAnswer();

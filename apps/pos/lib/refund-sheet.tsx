@@ -157,7 +157,10 @@ export function RefundSheet({ order, stale = false, session, cashierRef, cashier
     setCorrection(answer.correction);
     setMessage(answer.message);
     // The store refused that id, so the cashier's next try is a new refund, built from the store's current order (#581).
-    if (attempt.kind === 'answered' && attempt.outcome.kind === 'rejected') mintIds();
+    if (attempt.kind === 'answered' && attempt.outcome.kind === 'rejected') {
+      mintIds();
+      if (attempt.outcome.error.code === 'refunds_changed') clearForm();
+    }
     // Send again is always the same envelope: the pending record's own, or the one just sent. Never a new id.
     setResend(answer.message.sendAgain ? (attempt.kind === 'pending' ? attempt.record.envelope : envelope) : null);
     if (answer.message.done) {

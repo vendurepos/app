@@ -2,18 +2,19 @@ import type { VendureOrder } from '@tallyui/connector-vendure';
 import type { CommandResult, OrderRefundEnvelope, OrderRefundPayload, OrderRefundResult } from '@tallyui/core';
 import type { CommandTransport, TransportOutcome } from '@tallyui/pos';
 
-// TallyUI 6.63.0 types only versions 1 to 3. foundRefundsMinor is in the store's raw units.
-export type RefundVersion = 1 | 2 | 3 | 4;
-export type FoundRefundsPayload = OrderRefundPayload & { foundRefundsMinor?: number };
+// Versions 4 and 5 are local because TallyUI 6.63.0 types only versions 1 to 3 (#1495).
+export type RefundVersion = 1 | 2 | 3 | 4 | 5;
+export type FoundRefundsPayload = OrderRefundPayload & { foundRefundsMinor?: number; seenRefundIds?: string[] };
 
 /** The same command (same ids) at a lower version, without the keys that version does not have. Takes the ISO payload and the store-unit wire alike. */
 export function refundAtVersion(envelope: OrderRefundEnvelope, version: RefundVersion): OrderRefundEnvelope {
-  const { cashierCheckId, cashRoundingMinor, foundRefundsMinor, ...payload } = envelope.payload as FoundRefundsPayload;
+  const { cashierCheckId, cashRoundingMinor, foundRefundsMinor, seenRefundIds, ...payload } = envelope.payload as FoundRefundsPayload;
   return { ...envelope, version: version as OrderRefundEnvelope['version'], payload: {
     ...payload,
     ...(version >= 2 && cashRoundingMinor !== undefined ? { cashRoundingMinor } : {}),
     ...(version >= 3 && cashierCheckId !== undefined ? { cashierCheckId } : {}),
     ...(version >= 4 && foundRefundsMinor !== undefined ? { foundRefundsMinor } : {}),
+    ...(version >= 5 && seenRefundIds !== undefined ? { seenRefundIds } : {}),
   } };
 }
 
@@ -64,11 +65,11 @@ export function recoveringRefundTransport(base: CommandTransport<OrderRefundEnve
     if (results.length !== 1 || results[0].status !== 'rejected') return outcome;
     const code = results[0].error?.code;
 
-    if (code === 'unsupported_version' && !('foundRefundsMinor' in payload)) {
-      const isLower = (value: unknown): value is 1 | 2 | 3 => Number.isInteger(value) && (value as number) >= 1 && (value as number) < version;
+    if (code === 'unsupported_version' && (version >= 5 || !('foundRefundsMinor' in payload))) {
+      const isLower = (value: unknown): value is 1 | 2 | 3 | 4 => Number.isInteger(value) && (value as number) >= 1 && (value as number) < version;
       const named = results[0].error?.data?.orderRefund;
       const lower = isLower(named) ? named : await storeVersion();
-      if (isLower(lower)) return send(refundAtVersion(envelope, lower));
+      if (isLower(lower) && (lower >= 4 || !('foundRefundsMinor' in payload))) return send(refundAtVersion(envelope, lower));
     }
     // Nothing was sent before a fresh command, so its refusal is true. A mismatch means the store already holds this command.
     if (!resent && code !== 'idempotency_mismatch' && code !== 'refund_recorded') return outcome;

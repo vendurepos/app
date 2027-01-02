@@ -825,7 +825,7 @@ describe('live Stripe Terminal at the till', () => {
     const whole = minor(total);
     await stripe('POST', '/refunds', { payment_intent: pi, amount: '300' });
 
-    type RefundCommand = { type: string; version: number; id: string; payload: { clientRefundId: string; foundRefundsMinor?: number } };
+    type RefundCommand = { type: string; version: number; id: string; payload: { clientRefundId: string; foundRefundsMinor?: number; seenRefundIds?: string[] } };
     const commands: RefundCommand[] = [];
     page.on('request', request => {
       if (request.method() !== 'POST' || !request.url().endsWith('/tally/v1/commands')) return;
@@ -864,7 +864,11 @@ describe('live Stripe Terminal at the till', () => {
     expect(commands).toHaveLength(3);
     await sheet.getByTestId('refund-correction-confirm').click();
     await expect(message).toContainText(/Refunded|in progress/, { timeout });
-    expect(commands.map(command => command.version)).toEqual([4, 4, 4, 4]);
+    expect(commands.map(command => command.version)).toEqual([5, 5, 5, 5]);
+    const seen = commands.map(command => command.payload.seenRefundIds);
+    expect(seen.map(Array.isArray)).toEqual([true, true, true, true]);
+    // A yes goes with the list of the screen it was asked on.
+    expect(seen.slice(2)).toEqual(seen.slice(1, 3));
     expect(new Set(commands.map(command => command.id)).size).toBe(4);
     expect(new Set(commands.map(command => command.payload.clientRefundId)).size).toBe(4);
     expect(commands.map(command => command.payload.foundRefundsMinor)).toEqual([undefined, undefined, 300, 400]);
