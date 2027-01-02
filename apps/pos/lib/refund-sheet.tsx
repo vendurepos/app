@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState, type JSX } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type JSX } from 'react';
 import { Button, HStack, Input, InputField, Label, parsePrice, RefundNeedsAdminNotice, Switch, Text, VStack, type RefundNeedsAdminNoticeProps } from '@tallyui/components';
 import { getVendureOrder, vendureConnector, vendureRefundable, vendureRefundResultToIso } from '@tallyui/connector-vendure';
 import { formatMoney, useMoneyFormat, type MoneyFormat, type OrderRefundEnvelope, type ServerCapabilities } from '@tallyui/core';
@@ -11,7 +11,7 @@ import { SignInAgain } from './sign-in-again';
 import { sessionMoneyPrecision } from './store-money';
 import { storeRefundTransport } from './store-wire';
 import {
-  buildRefundEnvelope, heldRefund, pendingRefund, refundAnswer, refundCorrectionButtonText, refundMessage, refundOrderMatches, refundPayable,
+  buildRefundEnvelope, heldRefund, orderRefundIds, pendingRefund, refundAnswer, refundCorrectionButtonText, refundMessage, refundOrderMatches, refundPayable,
   draftTotalMinor, moneyElsewhereMinor, refundDraftProblem, refundLimits, refundVersion, refundWire, sendTillRefund, type RefundAttempt, type RefundCorrection, type RefundMessage, type TillOrder,
 } from './till-refund';
 import { useAppT } from './use-app-t';
@@ -117,6 +117,23 @@ export function RefundSheet({ order, stale = false, session, cashierRef, cashier
     return () => { cancelled = true; };
     // refunds is left out: another collection resets resend above. The rest is left out as t is above.
   }, [sendsChanged, resend]);
+
+  // The refunds on the order when the cashier typed the amounts.
+  const seenRefunds = useRef<string[]>([]);
+  const amountTyped = [...Object.values(quantityText), shippingText, adjustmentText].some(text => text !== '');
+  // The order has a refund the cashier had not seen: the typed amounts can pay for it twice (#1527).
+  // A layout effect, so no press lands between the new order showing and the form being cleared.
+  useLayoutEffect(() => {
+    const ids = orderRefundIds(order);
+    if (!formOpen || !amountTyped) {
+      seenRefunds.current = ids;
+      return;
+    }
+    if (sending || resend || correction || gaveUp || ids.every(id => seenRefunds.current.includes(id))) return;
+    clearForm();
+    mintIds();
+    setMessage({ text: t('vendurepos.till_refund.refunds_changed'), sendAgain: false, signInAgain: false, done: false });
+  }, [order, formOpen, amountTyped, sending, resend, correction, gaveUp]);
 
   if ((capabilities?.orderRefund ?? 0) < 1 || !refunds || !order.customFields?.tallyClientOrderId) return null;
   if (!refundOrderMatches(order)) return (

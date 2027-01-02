@@ -206,6 +206,11 @@ export function refundDraftProblem(order: TillOrder, draft: RefundAmounts, preci
   return total > limits.moneyMinor + slack ? 'too_much' : null;
 }
 
+/** The ids of every refund on the order, over all its payments and in any state. */
+export function orderRefundIds(order: TillOrder): string[] {
+  return (order.payments ?? []).flatMap(payment => payment.refunds.map(refund => refund.id));
+}
+
 /** Take refund ids from the sheet because the wire's later order read may include another till's refund (#1495). */
 export function buildRefundEnvelope(order: TillOrder, draft: RefundDraft, till: RefundTill, precision: number,
   ids?: { id?: string; clientRefundId?: string; now?: string }, version: RefundVersion = 1): OrderRefundEnvelope {
@@ -228,7 +233,7 @@ export function buildRefundEnvelope(order: TillOrder, draft: RefundDraft, till: 
     reason: draft.reason.trim(),
     registerId: till.registerId, sessionId: till.sessionId, cashierRef: till.cashierRef,
     ...(version >= 3 && till.cashierCheckId ? { cashierCheckId: till.cashierCheckId } : {}),
-    ...(version >= 5 ? { seenRefundIds: (order.payments ?? []).flatMap(payment => payment.refunds.map(refund => refund.id)) } : {}),
+    ...(version >= 5 ? { seenRefundIds: orderRefundIds(order) } : {}),
     createdAt: now,
   };
   return { id, type: 'order.refund', version: version as OrderRefundEnvelope['version'], payload, createdAt: now, deviceId: till.deviceId, attempt: 1 };
