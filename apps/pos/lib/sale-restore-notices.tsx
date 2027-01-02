@@ -20,10 +20,11 @@ export function SaleRestoreNotices({ sale, onOpenParked }: { sale: ReturnType<ty
     </Text>;
   });
   const hasRestartLegs = restartLegs.unknown.length || restartLegs.recheck.length || restartAmounts.length;
-  if (!sale.restored && !hasRestartLegs && sale.demoted.length === 0) return null;
+  if (!sale.restored && !hasRestartLegs && sale.demoted.length === 0 && !sale.discountsRemoved) return null;
   const count = sale.demoted.length;
   const reason = sale.demoted.every((entry) => entry.reason === sale.demoted[0]?.reason) ? sale.demoted[0]?.reason : undefined;
   const dismissDemoted = { label: t('pos_cart.demoted_dismiss'), onPress: () => sale.dismissDemoted(), testID: 'cart-demoted-dismiss' };
+  const gone = sale.discountsRemoved, codes = gone?.coupons.join(', ') ?? '';
   return (
     <>
       {count > 0 ? <Notice tone="info" testID="cart-demoted" title={reason === 'other-register' ? t('pos_cart.demoted_other_register', { count })
@@ -34,6 +35,10 @@ export function SaleRestoreNotices({ sale, onOpenParked }: { sale: ReturnType<ty
         actions={[{ label: t('pos_cart.restored_dismiss'), testID: 'cart-restored-dismiss', onPress: () => sale.dismissRestored() }]}>
         <Text>{t('pos_cart.restored_body')}</Text>
       </Notice> : null}
+      {gone ? <Notice tone="info" testID="cart-discounts-removed" title={!gone.coupons.length ? t('pos_cart.discounts_removed_discount')
+        : gone.coupons.length === 1 ? t(gone.discount ? 'pos_cart.discounts_removed_discount_coupon' : 'pos_cart.discounts_removed_coupon', { code: codes })
+        : t(gone.discount ? 'pos_cart.discounts_removed_discount_coupons' : 'pos_cart.discounts_removed_coupons', { codes })}
+        actions={[{ label: t('pos_cart.demoted_dismiss'), onPress: () => sale.dismissDiscountsRemoved(), testID: 'cart-discounts-removed-dismiss' }]} /> : null}
       {hasRestartLegs ? <Notice tone="warning" testID="cart-restart-legs" title={t('pos_cart.restart_title')}>
         {order.payments.filter((leg) => restartLegs.unknown.includes(leg.id)).map((leg) => (
           <Text key={leg.id} testID={`cart-restart-unknown-${leg.id}`}>

@@ -162,6 +162,9 @@ tested version). Run store commands from that project's root.
    5. Search for or scan a product and add it to the cart.
    6. Choose cash, or record a payment already taken on your external card
       terminal, and complete the tender. For cash, enter the amount received.
+      If the till says that the sale changed after the store refused its coupon,
+      do not charge the card: undo the change first. The till refuses to record a
+      charge made while that text is shown; reverse such a charge on the terminal.
    7. Check the receipt and change; print the receipt through the browser if needed.
    8. Once the order has synced, check Vendure for the POS prices, settled
       `tally-pos` payment, delivered fulfilment, stock reduction and `tallySaleAt`.
