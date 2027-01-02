@@ -22,14 +22,16 @@ let container: HTMLDivElement;
 let root: ReturnType<typeof createRoot>;
 const dismissRestored = vi.fn();
 const dismissDemoted = vi.fn();
-function render({ restored = false, demoted = [], onOpenParked, unknown = [], recheck = [], over = [], changes = {}, release = () => null }: {
+const dismissDiscountsRemoved = vi.fn();
+function render({ restored = false, demoted = [], discountsRemoved = null, onOpenParked, unknown = [], recheck = [], over = [], changes = {}, release = () => null }: {
   demoted?: ReturnType<typeof useSale>['demoted']; onOpenParked?: () => void;
+  discountsRemoved?: ReturnType<typeof useSale>['discountsRemoved'];
   restored?: boolean; unknown?: string[]; recheck?: string[]; over?: string[];
   changes?: Record<string, { tillMinor: number; serverMinor: number }>;
   release?: (id: string) => string | null;
 } = {}) {
   const sale = {
-    demoted, dismissDemoted,
+    demoted, dismissDemoted, discountsRemoved, dismissDiscountsRemoved,
     restored: restored ? { at: '2026-12-17T10:00:00Z' } : null, dismissRestored, restartLegs: { unknown, recheck },
     restartRelease: (id: string) => over.includes(id) ? 'server_amount_differs' : release(id),
     restartAmountChange: (id: string) => changes[id] ?? null,
@@ -43,6 +45,7 @@ beforeEach(() => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   dismissRestored.mockClear();
   dismissDemoted.mockClear();
+  dismissDiscountsRemoved.mockClear();
   container = document.createElement('div');
   root = createRoot(container);
 });
@@ -97,6 +100,24 @@ it('shows the restored notice and dismisses it on press', () => {
   expect(element('cart-restored')?.textContent).toContain('pos_cart.restored_body');
   act(() => element('cart-restored-dismiss')!.click());
   expect(dismissRestored).toHaveBeenCalledTimes(1);
+});
+
+it.each([
+  ['a discount', true, [], 'pos_cart.discounts_removed_discount'],
+  ['one coupon', false, ['TEN'], 'pos_cart.discounts_removed_coupon TEN'],
+  ['two coupons', false, ['TEN', 'VIP'], 'pos_cart.discounts_removed_coupons TEN, VIP'],
+  ['a discount and one coupon', true, ['TEN'], 'pos_cart.discounts_removed_discount_coupon TEN'],
+  ['a discount and two coupons', true, ['TEN', 'VIP'], 'pos_cart.discounts_removed_discount_coupons TEN, VIP'],
+] as const)('says new store settings removed %s', (_, discount, coupons, title) => {
+  render({ discountsRemoved: { discount, coupons } });
+  expect(element('cart-discounts-removed')?.firstChild?.textContent).toBe(title);
+});
+
+it('dismisses the removed discounts once on press', () => {
+  render({ discountsRemoved: { discount: true, coupons: [] } });
+  expect(element('cart-discounts-removed-dismiss')?.textContent).toBe('pos_cart.demoted_dismiss');
+  act(() => element('cart-discounts-removed-dismiss')!.click());
+  expect(dismissDiscountsRemoved).toHaveBeenCalledTimes(1);
 });
 
 it('shows only the listed unknown payment and its amount', () => {

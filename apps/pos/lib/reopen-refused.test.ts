@@ -80,6 +80,7 @@ describe('reopenRefusedText', () => {
     ['code_not_reopenable', "This sale's status has changed, so it can't be reopened."],
     // R1 (U11): the draft was discarded with a manager's approval.
     ['discarded_draft', "This sale was parked and then discarded with a manager's approval, so it can't be reopened."],
+    ['returned_line', "This sale holds a returned item, so it can't be reopened here."],
   ] as const)('explains %s', (reason, sentence) => {
     const text = reopenRefusedText(new ReopenRefusedOrderError('o1', reason), englishT);
     expect(text).toBe(sentence);
